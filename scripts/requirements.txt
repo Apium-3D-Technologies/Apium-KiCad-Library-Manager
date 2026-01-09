@@ -1,0 +1,13 @@
+# Apium KiCad Library - Python Dependencies
+#
+# Install with: pip install -r scripts/requirements.txt
+
+# JLC2KiCad submodule (editable install)
+-e ./JLC2KiCad
+
+# Required by JLC2KiCad submodule
+requests>=2.28.0
+KicadModTree>=1.1.0
+
+# GUI dependencies
+PyQt5>=5.15.0
