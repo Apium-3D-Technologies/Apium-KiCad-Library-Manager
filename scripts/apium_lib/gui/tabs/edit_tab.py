@@ -81,7 +81,7 @@ class EditTab(QWidget):
         value_layout.addWidget(self.add_unit_btn, stretch=1)
         
         self.edit_footprint = QLineEdit()
-        self.edit_package = QLineEdit()  # NEW: Package field
+        self.edit_package = QLineEdit()
         self.edit_datasheet = QLineEdit()
         self.edit_odoo = QLineEdit()
         self.edit_odoo.setPlaceholderText("")
@@ -100,7 +100,7 @@ class EditTab(QWidget):
         self.form_layout.addRow("MPN:", self.edit_mpn)
         self.form_layout.addRow("Value:", value_layout) # Updated row
         self.form_layout.addRow("Footprint:", self.edit_footprint)
-        self.form_layout.addRow("Package:", self.edit_package) # NEW
+        self.form_layout.addRow("Package:", self.edit_package)
         self.form_layout.addRow("Datasheet:", self.edit_datasheet)
         self.form_layout.addRow("Manufacturer:", mfr_layout)
         self.form_layout.addRow("Odoo-ID:", self.edit_odoo)
@@ -422,7 +422,7 @@ class EditTab(QWidget):
             "MPN": self.edit_mpn.text().strip(),
             "Value": self.edit_value.text().strip(),
             "Footprint": self.edit_footprint.text().strip(),
-            "Package": self.edit_package.text().strip(), # NEW
+            "Package": self.edit_package.text().strip(),
             "Datasheet": self.edit_datasheet.text().strip(),
             "Manufacturer": self.edit_mfr.text().strip(),
             "Description": self.edit_desc.toPlainText().strip(), # Changed to toPlainText

@@ -151,7 +151,7 @@ class AddTab(QWidget):
         self.search_btn.setEnabled(False)
         self.add_btn = QPushButton("Add")
         self.add_btn.setEnabled(False)
-        self.add_edit_btn = QPushButton("Add && Edit") # NEW
+        self.add_edit_btn = QPushButton("Add && Edit")
         self.add_edit_btn.setEnabled(False)
         
         button_layout.addWidget(self.search_btn)
