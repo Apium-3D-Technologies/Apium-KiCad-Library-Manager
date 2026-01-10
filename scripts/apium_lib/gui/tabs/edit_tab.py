@@ -48,8 +48,12 @@ class EditTab(QWidget):
         self.auto_search_switch = QCheckBox("Auto Search")
         self.auto_search_switch.setChecked(True)
         
+        self.search_clear_btn = QPushButton("x")
+        self.search_clear_btn.setFixedWidth(30)
+        
         search_layout = QHBoxLayout()
         search_layout.addWidget(self.search_field)
+        search_layout.addWidget(self.search_clear_btn) # Add clear button
         search_layout.addWidget(self.search_btn)
         search_layout.addWidget(self.auto_search_switch)
         layout.addLayout(search_layout)
@@ -222,6 +226,7 @@ class EditTab(QWidget):
         self.btn_to_inch.clicked.connect(lambda: self._convert_units(1/25.4))
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
+        self.search_clear_btn.clicked.connect(self.search_field.clear)
 
     def _setup_search_connections(self):
         try:

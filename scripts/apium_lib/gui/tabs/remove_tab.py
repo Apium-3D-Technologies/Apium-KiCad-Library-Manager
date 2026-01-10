@@ -40,11 +40,14 @@ class RemoveTab(QWidget):
         self.search_field.setPlaceholderText("Search...")
         self.search_btn = QPushButton("Search")
         self.search_btn.setEnabled(False)
+        self.search_clear_btn = QPushButton("x")
+        self.search_clear_btn.setFixedWidth(30)
         self.auto_search_switch = QCheckBox("Auto Search")
         self.auto_search_switch.setChecked(True)
 
         search_layout = QHBoxLayout()
         search_layout.addWidget(self.search_field)
+        search_layout.addWidget(self.search_clear_btn)
         search_layout.addWidget(self.search_btn)
         search_layout.addWidget(self.auto_search_switch)
         layout.addLayout(search_layout)
@@ -74,6 +77,7 @@ class RemoveTab(QWidget):
         self._setup_search_connections()
         self.auto_search_switch.stateChanged.connect(self._on_auto_search_toggle)
         self.search_btn.clicked.connect(self.search_components)
+        self.search_clear_btn.clicked.connect(self.search_field.clear)
         self.list_widget.currentItemChanged.connect(self._on_select_component)
         self.remove_btn.clicked.connect(self._on_remove_confirm)
 
