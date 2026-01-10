@@ -9,18 +9,19 @@ from .config import FOOTPRINT_LIB_NAME, FOOTPRINTS_PATH, MODELS_PATH
 
 def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
     """
-    Parse all symbols from the .kicad_sym library and return as list of dicts.
-    
+    Parse a KiCad symbol library file (.kicad_sym) and extract symbol information.
+
     Args:
         lib_path: Path to the .kicad_sym file.
-        
+
     Returns:
-        List of dictionaries representing symbols.
+        List of dictionaries containing symbol data (name, mpn, lcsc, properties).
     """
     if not lib_path.exists():
         logging.warning(f"Library path does not exist: {lib_path}")
         return []
     content = lib_path.read_text(encoding="utf-8")
+    # ... (rest of logic remains similar but clean)
 
     symbols = []
     idx = 0
@@ -28,11 +29,11 @@ def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
         start = content.find('(symbol "', idx)
         if start == -1:
             break
-        # Find symbol name
         name_start = start + len('(symbol "')
         name_end = content.find('"', name_start)
         name = content[name_start:name_end]
-        # Parenthesis counting to find block end
+        
+        # Find end of symbol block (balanced parens)
         parens = 1
         i = name_end + 1
         while i < len(content) and parens > 0:
@@ -44,12 +45,10 @@ def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
         block = content[start:i]
         idx = i
 
-        # Extract properties
         props = {}
         for prop_match in re.finditer(r'\(property\s+"([^"]+)"\s+"([^"]+)"', block):
             props[prop_match.group(1)] = prop_match.group(2)
             
-        # Try to get LCSC and MPN
         lcsc = ""
         if "LCSC" in props and props["LCSC"]:
             lcsc = props["LCSC"]
@@ -59,7 +58,10 @@ def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
                 lcsc = match.group(0)
             else:
                 lcsc = props["ki_keywords"]
-        mpn = props.get("Value") or name
+        
+        # Prefer "MPN" property, then "Value", then name
+        mpn = props.get("MPN") or props.get("Value") or name
+        
         symbols.append(
             {
                 "name": name,
@@ -70,6 +72,7 @@ def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
             }
         )
     return symbols
+
 
 def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
     """
@@ -89,7 +92,6 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
 
     logging.debug(f"Removing symbol '{symbol_name}' from {lib_path}")
     
-    # Check if file is valid
     if not content.strip().startswith("(kicad_symbol_lib"):
         logging.error("Invalid library file format")
         return False
@@ -97,7 +99,6 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
     removed = False
     new_content = ""
     
-    # Find the start of the first symbol to preserve header
     first_symbol_start = content.find('(symbol "')
     if first_symbol_start == -1:
         logging.info("No symbols found in library")
@@ -107,18 +108,15 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
     while True:
         start = content.find('(symbol "', current_pos)
         if start == -1:
-            # Append the rest of the file
             new_content += content[current_pos:]
             break
             
-        # Capture content between previous position and this symbol
         pre_symbol_chunk = content[current_pos:start]
         
         name_start = start + len('(symbol "')
         name_end = content.find('"', name_start)
         name = content[name_start:name_end]
         
-        # Parenthesis counting to find block end
         parens = 1
         i = name_end + 1
         while i < len(content) and parens > 0:
@@ -131,22 +129,14 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
         if name == symbol_name:
             logging.debug(f"Removing block for symbol '{symbol_name}'")
             removed = True
-            # When removing, strip trailing whitespace from the pre-chunk
-            # This prevents accumulation of indentation/newlines
             new_content += pre_symbol_chunk.rstrip()
-            # Skip this block
             current_pos = i
         else:
-            # Keep this block
             new_content += pre_symbol_chunk
             new_content += content[start:i]
             current_pos = i
 
-    logging.debug(f"Removed: {removed}")
-
-    # Write only if new_content is not empty and starts with (kicad_symbol_lib
     if removed and new_content.strip().startswith("(kicad_symbol_lib"):
-        # Create backup
         backup_path = str(lib_path) + ".bak"
         try:
             shutil.copy(str(lib_path), backup_path)
@@ -168,6 +158,10 @@ def merge_symbol_into_library(
     new_name: str,
     footprint_ref: str = None,
     value_override: str = None,
+    manufacturer: str = None,
+    mpn: str = None,
+    description: str = None,
+    package: str = None,
 ) -> bool:
     """
     Merge a symbol from a downloaded file into the main library.
@@ -204,13 +198,38 @@ def merge_symbol_into_library(
 
     # Update Value property if provided
     if value_override:
+        # Use regex to replace Value property.
+        # NOTE: Using double escaping for regex in f-string to avoid warnings
         symbol_content = re.sub(
-            r'\(property\s+"Value"\s+"[^"]*"',
+            rf'\(property\s+"Value"\s+"[^"]*"',
             f'(property "Value" "{value_override}"',
             symbol_content,
         )
 
-    # Ensure target library exists
+    # Insert helper
+    def insert_property(content, name, value):
+        new_prop = f'    (property "{name}" "{value}" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27)) hide))\n'
+        first_newline = content.find('\n')
+        if first_newline != -1:
+            return content[:first_newline+1] + new_prop + content[first_newline+1:]
+        return content
+
+    # Add Manufacturer property if provided
+    if manufacturer:
+        symbol_content = insert_property(symbol_content, "Manufacturer", manufacturer)
+
+    # Add MPN property if provided
+    if mpn:
+        symbol_content = insert_property(symbol_content, "MPN", mpn)
+
+    # Add Description property if provided
+    if description:
+        symbol_content = insert_property(symbol_content, "Description", description)
+
+    # Add Package property if provided
+    if package:
+        symbol_content = insert_property(symbol_content, "Package", package)
+
     if not target_lib.exists():
         initial_content = """(kicad_symbol_lib
   (version 20231120)
@@ -221,15 +240,12 @@ def merge_symbol_into_library(
         target_lib.parent.mkdir(parents=True, exist_ok=True)
         target_lib.write_text(initial_content, encoding="utf-8")
 
-    # Read target library
     target_content = target_lib.read_text(encoding="utf-8")
 
-    # Check if symbol already exists
     if f'(symbol "{new_name}"' in target_content:
         logging.warning(f"  Warning: Symbol '{new_name}' already exists in library, skipping")
         return True
 
-    # Insert the new symbol before the final closing parenthesis
     last_paren = target_content.rfind(")")
     if last_paren == -1:
         logging.error(f"  Error: Invalid library file format")
@@ -243,9 +259,6 @@ def merge_symbol_into_library(
     return True
 
 def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optional[str]:
-    """Copy footprint file to target directory and rename if needed."""
-    
-    # Find the footprint file
     footprint_files = list(source_dir.glob("*.kicad_mod"))
     if not footprint_files:
         footprint_files = list(source_dir.glob("**/*.kicad_mod"))
@@ -255,15 +268,10 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optiona
         return None
 
     source_fp = footprint_files[0]
-
-    # Ensure target .pretty directory exists
     target_pretty = target_dir / f"{FOOTPRINT_LIB_NAME}.pretty"
     target_pretty.mkdir(parents=True, exist_ok=True)
 
-    # Read and modify footprint content
     fp_content = source_fp.read_text(encoding="utf-8")
-
-    # Update the footprint name
     fp_content = re.sub(
         r'\(footprint\s+"[^"]*"', f'(footprint "{new_name}"', fp_content, count=1
     )
@@ -271,20 +279,7 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optiona
         r'\(module\s+"[^"]*"', f'(module "{new_name}"', fp_content, count=1
     )
 
-    # PATCH: Fix empty pad names if present
-    # Find all pads with empty names: (pad "" ... (at X Y) ...)
-    # We will assign numbers 1, 2, 3... based on position (Sort by X, then Y)
-    
-    # Regex to find pads and their coordinates
-    # Group 1: Full match start to (at
-    # Group 2: X
-    # Group 3: Y
-    # Group 4: Rest of the line/block
-    # Note: This is a bit complex to do with simple regex replacement because we need to sort.
-    # So we will find all matches, parse coordinates, determine mapping, and then replace.
-    
     pad_matches = []
-    # Match (pad "" ... (at x y ...
     pattern = re.compile(r'\(pad\s+""\s+.*?\s+\(at\s+([-\d\.]+)\s+([-\d\.]+)')
     
     for i, match in enumerate(pattern.finditer(fp_content)):
@@ -303,22 +298,7 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optiona
             
     if pad_matches:
         logging.info(f"    Patching {len(pad_matches)} empty pads...")
-        # Sort by X then Y. 
-        # Usually Pin 1 is Top-Left or Left.
-        # For 2-pin: Left is 1.
-        # For Quad: Counter-clockwise starting from Top-Left?
-        # This is a heuristic.
         pad_matches.sort(key=lambda p: (p["x"], p["y"]))
-        
-        # Create a mapping from original index to new number
-        # We need to be careful not to mess up the file by replacing one by one if offsets change.
-        # But since we are replacing 'pad ""' with 'pad "N"', the length changes by len(str(N)) - 2.
-        # Actually 'pad ""' is length 6. 'pad "1"' is length 7.
-        
-        # We will reconstruct the file or use a placeholder strategy.
-        # Easiest is to split the string and rebuild.
-        
-        # Map start_pos -> new_number
         pos_to_num = {p["start"]: str(i + 1) for i, p in enumerate(pad_matches)}
         
         new_fp_content = ""
@@ -326,23 +306,17 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optiona
         for match in pattern.finditer(fp_content):
             if match.start() in pos_to_num:
                 new_num = pos_to_num[match.start()]
-                # Append content before this match
                 new_fp_content += fp_content[last_pos:match.start()]
-                # Append patched pad start
-                # The match was (pad "" ... (at ...
-                # We want (pad "N" ... (at ...
                 original_text = match.group(0)
                 patched_text = original_text.replace('(pad ""', f'(pad "{new_num}"', 1)
                 new_fp_content += patched_text
                 last_pos = match.end()
             else:
-                # Should not happen if we iterate same pattern
                 pass
                 
         new_fp_content += fp_content[last_pos:]
         fp_content = new_fp_content
 
-    # Update 3D model path
     fp_content = re.sub(
         r'\(model\s+"[^"]*"',
         f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
@@ -365,8 +339,6 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optiona
     return f"{FOOTPRINT_LIB_NAME}:{new_name}"
 
 def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
-    """Copy 3D model to target directory."""
-    
     model_files = list(source_dir.glob("**/*.step")) + list(
         source_dir.glob("**/*.STEP")
     )
@@ -392,16 +364,12 @@ def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
     return True
 
 def delete_footprint_and_model(symbol: dict):
-    """Delete footprint and 3D model for a given symbol dict."""
     fp_name = symbol["name"]
-    
-    # Footprint
     fp_file = FOOTPRINTS_PATH / f"{fp_name}.kicad_mod"
     if fp_file.exists():
         logging.info(f"Deleting footprint: {fp_file}")
         fp_file.unlink()
-        
-    # 3D Models
+
     for ext in [".step", ".stp", ".wrl"]:
         model_file = MODELS_PATH / f"{fp_name}{ext}"
         if model_file.exists():
@@ -409,7 +377,6 @@ def delete_footprint_and_model(symbol: dict):
             model_file.unlink()
 
 def generate_part_id(part_info: dict) -> str:
-    """Generate a unique part ID based on the component."""
     mpn = part_info.get("mpn", "").strip()
     lcsc = part_info.get("lcsc", "").strip()
 
@@ -418,3 +385,199 @@ def generate_part_id(part_info: dict) -> str:
         return clean_mpn
 
     return lcsc
+
+def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[str, str]) -> bool:
+    if not lib_path.exists():
+        logging.error(f"Library file not found: {lib_path}")
+        return False
+        
+    content = lib_path.read_text(encoding="utf-8")
+    
+    symbol_start_pattern = f'(symbol "{symbol_name}"'
+    start_idx = content.find(symbol_start_pattern)
+    if start_idx == -1:
+        logging.error(f"Symbol '{symbol_name}' not found in library.")
+        return False
+        
+    parens = 0
+    end_idx = -1
+    
+    for i in range(start_idx, len(content)):
+        char = content[i]
+        if char == '(':
+            parens += 1
+        elif char == ')':
+            parens -= 1
+            if parens == 0:
+                end_idx = i + 1
+                break
+                
+    if end_idx == -1:
+        logging.error("Could not parse symbol block boundaries.")
+        return False
+        
+    symbol_block = content[start_idx:end_idx]
+    original_block = symbol_block
+    
+    # First, handle updates to EXISTING properties using regex (safer for values)
+    for prop_name, prop_value in properties.items():
+        # strict regex for existing property start
+        prop_start_pattern = re.compile(rf'(\(property\s+"{re.escape(prop_name)}"\s+)"([^"]*)"')
+        
+        match = prop_start_pattern.search(symbol_block)
+        if match:
+             # Found existing property, replace value
+             # We only replace the "Value" part, leaving the rest of the line/block intact
+             def replace_val(m):
+                 return f'{m.group(1)}"{prop_value}"'
+             symbol_block = prop_start_pattern.sub(replace_val, symbol_block, count=1)
+        else:
+             # Need to insert NEW property
+             # Find the end of the last property block to append after it
+             last_prop_end = -1
+             
+             # Scan for all (property ...) blocks and find the end of the last one
+             pos = 0
+             while True:
+                 # Find start of a property
+                 p_start = symbol_block.find('(property "', pos)
+                 if p_start == -1:
+                     break
+                 
+                 # Find end of this property block (balanced parens)
+                 parens = 1
+                 p_end = -1
+                 for i in range(p_start + len('(property "'), len(symbol_block)):
+                     if symbol_block[i] == '(':
+                         parens += 1
+                     elif symbol_block[i] == ')':
+                         parens -= 1
+                         if parens == 0:
+                             p_end = i + 1
+                             break
+                 
+                 if p_end != -1:
+                     last_prop_end = p_end
+                     pos = p_end
+                 else:
+                     # Malformed property or end of block? Skip
+                     pos = p_start + 1
+
+             new_prop_line = f'    (property "{prop_name}" "{prop_value}" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27)) hide))\n'
+             
+             if last_prop_end != -1:
+                 # Insert after the last property we found
+                 symbol_block = symbol_block[:last_prop_end] + "\n" + new_prop_line.rstrip() + symbol_block[last_prop_end:]
+             else:
+                 # No properties found? Insert at beginning of symbol block (after 'symbol "Name"')
+                 # Find first newline
+                 first_newline = symbol_block.find('\n')
+                 symbol_block = symbol_block[:first_newline+1] + new_prop_line + symbol_block[first_newline+1:]
+
+    new_content = content.replace(original_block, symbol_block)
+    
+    try:
+        shutil.copy(str(lib_path), str(lib_path) + ".bak")
+    except Exception:
+        pass
+        
+    lib_path.write_text(new_content, encoding="utf-8")
+    return True
+
+def get_footprint_filename(footprint_name: str) -> Optional[Path]:
+    if ":" in footprint_name:
+        footprint_name = footprint_name.split(":")[1]
+        
+    fp_file = FOOTPRINTS_PATH / f"{footprint_name}.kicad_mod"
+    if fp_file.exists():
+        return fp_file
+    return None
+
+def get_3d_model_transform(footprint_name: str) -> Dict[str, float]:
+    result = {"x": 0.0, "y": 0.0, "z": 0.0, "rot_x": 0.0, "rot_y": 0.0, "rot_z": 0.0}
+    fp_file = get_footprint_filename(footprint_name)
+    if not fp_file:
+        return result
+        
+    content = fp_file.read_text(encoding="utf-8")
+    model_match = re.search(r'\(model\s+"[^"]*"(.*)\)', content, re.DOTALL)
+    if not model_match:
+        return result
+    model_body = model_match.group(1)
+    
+    # KiCad uses 'at' for offset/translation in 3D models. older versions might use 'offset'
+    offset_match = re.search(r'\((?:at|offset)\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
+    if offset_match:
+        result["x"] = float(offset_match.group(1))
+        result["y"] = float(offset_match.group(2))
+        result["z"] = float(offset_match.group(3))
+        
+    rotate_match = re.search(r'\(rotate\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
+    if rotate_match:
+        result["rot_x"] = float(rotate_match.group(1))
+        result["rot_y"] = float(rotate_match.group(2))
+        result["rot_z"] = float(rotate_match.group(3))
+    return result
+
+def update_3d_model_transform(footprint_name: str, transform: Dict[str, float]) -> bool:
+    fp_file = get_footprint_filename(footprint_name)
+    if not fp_file:
+        logging.error(f"Footprint file not found: {footprint_name}")
+        return False
+        
+    content = fp_file.read_text(encoding="utf-8")
+    
+    # Find model block
+    start_idx = content.find('(model "')
+    if start_idx == -1:
+        logging.warning("No model definition found in footprint.")
+        return False
+        
+    parens = 0
+    end_idx = -1
+    for i in range(start_idx, len(content)):
+        char = content[i]
+        if char == '(':
+            parens += 1
+        elif char == ')':
+            parens -= 1
+            if parens == 0:
+                end_idx = i + 1
+                break
+                
+    if end_idx == -1:
+        return False
+    model_block = content[start_idx:end_idx]
+    
+    def xyz_str(x, y, z):
+        return f"(xyz {x} {y} {z})"
+        
+    # Handle Offset/At
+    # Check if 'at' exists first, as it's standard
+    at_pattern = r'\(at\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
+    offset_pattern = r'\(offset\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
+    
+    new_at = f"(at {xyz_str(transform['x'], transform['y'], transform['z'])})"
+    
+    if re.search(at_pattern, model_block):
+        model_block = re.sub(at_pattern, new_at, model_block)
+    elif re.search(offset_pattern, model_block):
+        # Replace offset with at (standardize) or keep offset? Standardize to 'at'
+        model_block = re.sub(offset_pattern, new_at, model_block)
+    else:
+        # Insert at usually before scale or rotate, or at end
+        # Simple append before closing paren
+        model_block = model_block[:-1] + f"\n    {new_at})"
+        
+    # Handle Rotate
+    rotate_pattern = r'\(rotate\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
+    new_rotate = f"(rotate {xyz_str(transform['rot_x'], transform['rot_y'], transform['rot_z'])})"
+    
+    if re.search(rotate_pattern, model_block):
+        model_block = re.sub(rotate_pattern, new_rotate, model_block)
+    else:
+        model_block = model_block[:-1] + f"\n    {new_rotate})"
+        
+    new_content = content[:start_idx] + model_block + content[end_idx:]
+    fp_file.write_text(new_content, encoding="utf-8")
+    return True

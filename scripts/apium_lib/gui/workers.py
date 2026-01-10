@@ -38,9 +38,10 @@ class AddWorker(QThread):
     finished = pyqtSignal(bool, str)
     error = pyqtSignal(str)
 
-    def __init__(self, lcsc: str):
+    def __init__(self, lcsc: str, value: str = None):
         super().__init__()
         self.lcsc = lcsc
+        self.value = value
 
     def run(self):
         try:
@@ -48,7 +49,7 @@ class AddWorker(QThread):
             # Create temp directory
             TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
-            success = process_part(self.lcsc, TEMP_DIR)
+            success, message = process_part(self.lcsc, TEMP_DIR, value_override=self.value)
 
             # Cleanup temp directory
             try:
@@ -56,7 +57,7 @@ class AddWorker(QThread):
             except Exception as e:
                 logging.warning(f"Failed to cleanup temp dir: {e}")
 
-            self.finished.emit(success, self.lcsc)
+            self.finished.emit(success, message)
         except Exception as e:
             logging.error(f"Add failed: {e}")
             self.error.emit(str(e))

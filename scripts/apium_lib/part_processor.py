@@ -13,16 +13,19 @@ from .library_ops import (
     copy_3d_model
 )
 
-def process_part(lcsc_number: str, temp_base: Path) -> bool:
+from typing import Tuple
+
+def process_part(lcsc_number: str, temp_base: Path, value_override: str = None) -> Tuple[bool, str]:
     """
     Process a single LCSC part number: download, extract, and merge into library.
     
     Args:
         lcsc_number: The LCSC part number.
         temp_base: Directory for temporary files.
+        value_override: User-specified value for the component.
         
     Returns:
-        True if successful, False otherwise.
+        Tuple (success, message). Message is "PartID" on success, or Error Info on failure.
     """
     logging.info(f"\n{'=' * 60}")
     logging.info(f"Processing: {lcsc_number}")
@@ -36,10 +39,19 @@ def process_part(lcsc_number: str, temp_base: Path) -> bool:
         # Step 1: Fetch part info from API
         logging.info(f"  Fetching part information...")
         part_info = fetch_part_info(lcsc_number)
+        
+        # Manufacturer info
+        manufacturer = part_info.get("manufacturer", "")
+        # MPN info
+        mpn = part_info.get("mpn", "") or lcsc_number
+        # Description info
+        description = part_info.get("description", "")
+        # Package info
+        package = part_info.get("package", "")
 
         if part_info.get("mpn"):
             logging.info(
-                f"  Found: {part_info['mpn']} ({part_info.get('manufacturer', 'Unknown')})"
+                f"  Found: {part_info['mpn']} ({manufacturer or 'Unknown'})"
             )
         else:
             logging.warning(f"  Warning: Could not fetch part details, using LCSC number")
@@ -47,7 +59,7 @@ def process_part(lcsc_number: str, temp_base: Path) -> bool:
         # Step 2: Download component files with JLC2KiCad
         logging.info(f"  Downloading component files...")
         if not run_jlc2kicad(lcsc_number, temp_dir):
-            return False
+            return False, "Download/Conversion failed"
 
         # Generate the part name/ID
         part_id = generate_part_id(part_info)
@@ -57,13 +69,22 @@ def process_part(lcsc_number: str, temp_base: Path) -> bool:
         symbol_file = temp_dir / "symbol" / "temp_symbol.kicad_sym"
         if not symbol_file.exists():
             symbol_file = temp_dir / "temp_symbol.kicad_sym"
+        
+        if not symbol_file.exists():
+             return False, "Symbol file not found after download"
 
-        component_value = extract_value_from_symbol(symbol_file)
-        if component_value:
-            logging.info(f"  Value: {component_value}")
+        if value_override:
+             component_value = value_override
+             logging.info(f"  Value: {component_value} (User Override)")
         else:
-            component_value = part_info.get("mpn", "") or lcsc_number
-            logging.info(f"  Value: {component_value} (from MPN)")
+             # Fallback logic if no override provided (shouldn't happen with new GUI logic but good for safety)
+             extracted_val = extract_value_from_symbol(symbol_file)
+             if extracted_val:
+                 component_value = extracted_val
+                 logging.info(f"  Value: {component_value}")
+             else:
+                 component_value = mpn
+                 logging.info(f"  Value: {component_value} (from MPN)")
 
         # Step 3: Copy footprint (before symbol so we can set correct reference)
         logging.info(f"  Copying footprint...")
@@ -80,14 +101,22 @@ def process_part(lcsc_number: str, temp_base: Path) -> bool:
         logging.info(f"  Merging symbol...")
         target_symbol_lib = SYMBOLS_DIR / f"{SYMBOL_LIB_NAME}.kicad_sym"
 
-        symbol_ref = None
         if merge_symbol_into_library(
-            symbol_file, target_symbol_lib, part_id, footprint_ref, component_value
+            symbol_file, 
+            target_symbol_lib, 
+            part_id, 
+            footprint_ref, 
+            component_value,
+            manufacturer=manufacturer,
+            mpn=mpn,
+            description=description,
+            package=package
         ):
             symbol_ref = f"{SYMBOL_LIB_NAME}:{part_id}"
             logging.info(f"    -> {symbol_ref}")
         else:
             logging.info(f"    → Failed")
+            return False, "Failed to merge symbol into library"
 
         # Step 5: Copy 3D model
         logging.info(f"  Copying 3D model...")
@@ -100,10 +129,10 @@ def process_part(lcsc_number: str, temp_base: Path) -> bool:
             logging.info(f"    -> {part_id}.step")
 
         logging.info(f"\n  [OK] Successfully added: {part_id}")
-        return True
+        return True, part_id
 
     except Exception as e:
         logging.error(f"  ✗ Error processing {lcsc_number}: {e}")
         # Log traceback as debug info
         logging.debug(traceback.format_exc())
-        return False
+        return False, str(e)

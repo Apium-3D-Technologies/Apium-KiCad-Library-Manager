@@ -78,7 +78,7 @@ def fetch_part_info(lcsc_number: str) -> Dict:
                     "lcsc": lcsc_number,
                     "mpn": part_data.get("productModel", ""),
                     "manufacturer": part_data.get("brandNameEn", ""),
-                    "description": part_data.get("productDescEn", ""),
+                    "description": part_data.get("productIntroEn") or part_data.get("productDescEn", ""),
                     "package": part_data.get("encapStandard", ""),
                     "category": part_data.get("catalogName", ""),
                     "datasheet": part_data.get("pdfUrl", ""),
