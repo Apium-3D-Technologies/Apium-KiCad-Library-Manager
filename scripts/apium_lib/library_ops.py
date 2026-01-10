@@ -258,7 +258,27 @@ def merge_symbol_into_library(
     target_lib.write_text(new_content, encoding="utf-8")
     return True
 
-def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optional[str]:
+def check_footprint_pads(source_dir: Path) -> bool:
+    """
+    Check if the downloaded footprint has unnumbered pads (empty pad numbers).
+    Returns True if patching is required (issues found).
+    """
+    footprint_files = list(source_dir.glob("*.kicad_mod"))
+    if not footprint_files:
+        footprint_files = list(source_dir.glob("**/*.kicad_mod"))
+
+    if not footprint_files:
+        return False
+
+    source_fp = footprint_files[0]
+    content = source_fp.read_text(encoding="utf-8")
+    
+    # Check for empty pad numbers: (pad "" ...
+    if re.search(r'\(pad\s+""', content):
+        return True
+    return False
+
+def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads: bool = True) -> Optional[str]:
     footprint_files = list(source_dir.glob("*.kicad_mod"))
     if not footprint_files:
         footprint_files = list(source_dir.glob("**/*.kicad_mod"))
@@ -279,43 +299,47 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str) -> Optiona
         r'\(module\s+"[^"]*"', f'(module "{new_name}"', fp_content, count=1
     )
 
-    pad_matches = []
-    pattern = re.compile(r'\(pad\s+""\s+.*?\s+\(at\s+([-\d\.]+)\s+([-\d\.]+)')
-    
-    for i, match in enumerate(pattern.finditer(fp_content)):
-        try:
-            x = float(match.group(1))
-            y = float(match.group(2))
-            pad_matches.append({
-                "index": i,
-                "x": x,
-                "y": y,
-                "start": match.start(),
-                "end": match.end()
-            })
-        except ValueError:
-            pass
-            
-    if pad_matches:
-        logging.info(f"    Patching {len(pad_matches)} empty pads...")
-        pad_matches.sort(key=lambda p: (p["x"], p["y"]))
-        pos_to_num = {p["start"]: str(i + 1) for i, p in enumerate(pad_matches)}
+    # Conditional Patching Logic
+    if patch_pads:
+        pad_matches = []
+        pattern = re.compile(r'\(pad\s+""\s+.*?\s+\(at\s+([-\d\.]+)\s+([-\d\.]+)')
         
-        new_fp_content = ""
-        last_pos = 0
-        for match in pattern.finditer(fp_content):
-            if match.start() in pos_to_num:
-                new_num = pos_to_num[match.start()]
-                new_fp_content += fp_content[last_pos:match.start()]
-                original_text = match.group(0)
-                patched_text = original_text.replace('(pad ""', f'(pad "{new_num}"', 1)
-                new_fp_content += patched_text
-                last_pos = match.end()
-            else:
+        for i, match in enumerate(pattern.finditer(fp_content)):
+            try:
+                x = float(match.group(1))
+                y = float(match.group(2))
+                pad_matches.append({
+                    "index": i,
+                    "x": x,
+                    "y": y,
+                    "start": match.start(),
+                    "end": match.end()
+                })
+            except ValueError:
                 pass
                 
-        new_fp_content += fp_content[last_pos:]
-        fp_content = new_fp_content
+        if pad_matches:
+            logging.info(f"    Patching {len(pad_matches)} empty pads...")
+            pad_matches.sort(key=lambda p: (p["x"], p["y"]))
+            pos_to_num = {p["start"]: str(i + 1) for i, p in enumerate(pad_matches)}
+            
+            new_fp_content = ""
+            last_pos = 0
+            for match in pattern.finditer(fp_content):
+                if match.start() in pos_to_num:
+                    new_num = pos_to_num[match.start()]
+                    new_fp_content += fp_content[last_pos:match.start()]
+                    original_text = match.group(0)
+                    patched_text = original_text.replace('(pad ""', f'(pad "{new_num}"', 1)
+                    new_fp_content += patched_text
+                    last_pos = match.end()
+                else:
+                    pass
+                    
+            new_fp_content += fp_content[last_pos:]
+            fp_content = new_fp_content
+    else:
+        logging.info("    Skipping pad patching (as requested).")
 
     fp_content = re.sub(
         r'\(model\s+"[^"]*"',
