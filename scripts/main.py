@@ -16,10 +16,19 @@ def main():
     args = parser.parse_args()
 
     # Configure logging
-    log_level = logging.DEBUG if args.verbose else logging.CRITICAL
-    logging.basicConfig(
-        level=log_level, format="%(asctime)s - %(levelname)s - %(message)s"
-    )
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO) # Always allow INFO for GUI signals
+    
+    # Remove existing handlers
+    for h in root_logger.handlers[:]:
+        root_logger.removeHandler(h)
+
+    # Console Handler
+    console_level = logging.DEBUG if args.verbose else logging.WARNING
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(console_level)
+    console_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
+    root_logger.addHandler(console_handler)
     
     # Configure JLC logging
     configure_jlc_logging(args.verbose)
@@ -32,7 +41,10 @@ def main():
     window = ApiumLibraryManager()
     window.show()
     
-    sys.exit(app.exec_())
+    try:
+        sys.exit(app.exec_())
+    except KeyboardInterrupt:
+        sys.exit(0)
 
 if __name__ == "__main__":
     main()

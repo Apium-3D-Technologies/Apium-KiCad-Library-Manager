@@ -19,7 +19,7 @@ class ApiumLibraryManager(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Apium KiCad Library Manager")
-        self.setFixedSize(990, 660)
+        self.setFixedSize(1000, 700)
 
         # Set application icon
         icon_path = Path(__file__).parent.parent.parent / "assets" / "icon.ico"
@@ -56,6 +56,17 @@ class ApiumLibraryManager(QMainWindow):
         self.tabs.addTab(self.edit_tab, "Edit")
         
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        
+        # Connect Signals
+        self.add_tab.component_added.connect(self._handle_component_added)
+
+    def _handle_component_added(self, part_id: str, edit_requested: bool):
+        """Handle component added event from Add Tab."""
+        if edit_requested:
+             # Switch to Edit Tab (Index 2)
+             self.tabs.setCurrentWidget(self.edit_tab)
+             # Auto-load the new part
+             self.edit_tab.auto_load_part(part_id)
 
     def _toggle_theme(self):
         self._apply_theme()
@@ -85,6 +96,14 @@ class ApiumLibraryManager(QMainWindow):
             QLineEdit:focus, QTextEdit:focus, QListWidget:focus {
                 border: 1px solid #777777;
             }
+            QListWidget::item:selected {
+                background-color: #555555; /* Light Grey Highlight */
+                color: #ffffff;
+                border: none;
+            }
+            QListWidget::item:hover {
+                background-color: #444444; /* Slightly lighter than bg */
+            }
             QGroupBox {
                 border: 1px solid #555555;
                 font-weight: bold;
@@ -98,20 +117,21 @@ class ApiumLibraryManager(QMainWindow):
                 padding: 0 3px;
             }
             QPushButton {
-                background-color: #444444;
+                background-color: #8B0000; /* Dark Red Default */
                 color: #ffffff;
-                border: 1px solid #555555;
+                border: 1px solid #ff4444; /* Red border to match theme */
                 border-radius: 4px;
                 padding: 6px 12px;
             }
             QPushButton:hover {
-                background-color: #505050;
+                background-color: #a00000; /* Brighter Red on Hover */
+                border: 1px solid #ff6666;
             }
             QPushButton:pressed {
-                background-color: #2a2a2a;
+                background-color: #500000;
             }
             QPushButton:disabled {
-                background-color: #333333;
+                background-color: #333333; /* Keep Grey for Disabled */
                 color: #666666;
                 border: 1px solid #404040;
             }
@@ -128,13 +148,13 @@ class ApiumLibraryManager(QMainWindow):
                 margin-right: 2px;
             }
             QTabBar::tab:selected {
-                background: #444444;
+                background: #8B0000; /* Dark Red Highlight */
                 color: #ffffff;
-                border-bottom: 2px solid #ffffff;
+                border-bottom: 2px solid #ff4444;
                 font-weight: bold;
             }
             QTabBar::tab:hover {
-                background: #3d3d3d;
+                background: #500000; /* Darker Red on hover */
                 color: #ffffff;
             }
             QHeaderView::section {
@@ -175,14 +195,44 @@ class ApiumLibraryManager(QMainWindow):
                 padding: 4px;
             }
             QPushButton {
-                background-color: #e0e0e0;
-                color: #000000;
-                border: 1px solid #bbbbbb;
+                background-color: #8B0000; /* Dark Red Default */
+                color: #ffffff;
+                border: 1px solid #ff4444; /* Red border */
                 border-radius: 4px;
                 padding: 6px 12px;
             }
             QPushButton:hover {
-                background-color: #d0d0d0;
+                background-color: #a00000; /* Brighter Red on Hover */
+                border: 1px solid #ff6666;
+            }
+            QPushButton:pressed {
+                background-color: #500000;
+            }
+            QPushButton:disabled {
+                background-color: #e0e0e0; /* Keep Light Grey for Disabled */
+                color: #a0a0a0;
+                border: 1px solid #cccccc;
+            }
+            QTabWidget::pane {
+                border: 1px solid #cccccc;
+                background-color: #f0f0f0;
+            }
+            QTabBar::tab {
+                background: #e0e0e0;
+                color: #000000;
+                padding: 8px 16px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                margin-right: 2px;
+            }
+            QTabBar::tab:selected {
+                background: #8B0000; /* Dark Red Highlight */
+                color: #ffffff;
+                font-weight: bold;
+            }
+            QTabBar::tab:hover {
+                background: #a00000; /* Brighter Red on hover */
+                color: #ffffff;
             }
             """
             app.setStyleSheet(style)

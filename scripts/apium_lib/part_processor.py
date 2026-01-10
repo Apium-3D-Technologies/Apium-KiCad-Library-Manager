@@ -10,12 +10,18 @@ from .library_ops import (
     generate_part_id, 
     copy_footprint, 
     merge_symbol_into_library, 
-    copy_3d_model
+    copy_3d_model,
+    check_footprint_pads
 )
 
-from typing import Tuple
+from typing import Tuple, Optional
 
-def process_part(lcsc_number: str, temp_base: Path, value_override: str = None) -> Tuple[bool, str]:
+def process_part(
+    lcsc_number: str, 
+    temp_base: Path, 
+    value_override: str = None, 
+    patch_confirmed: Optional[bool] = None
+) -> Tuple[bool, str]:
     """
     Process a single LCSC part number: download, extract, and merge into library.
     
@@ -23,9 +29,11 @@ def process_part(lcsc_number: str, temp_base: Path, value_override: str = None) 
         lcsc_number: The LCSC part number.
         temp_base: Directory for temporary files.
         value_override: User-specified value for the component.
+        patch_confirmed: True/False if user confirmed patching, None if not yet checked.
         
     Returns:
         Tuple (success, message). Message is "PartID" on success, or Error Info on failure.
+        Special return: (False, "CONFIRM_PATCH") if user confirmation is needed.
     """
     logging.info(f"\n{'=' * 60}")
     logging.info(f"Processing: {lcsc_number}")
@@ -58,9 +66,28 @@ def process_part(lcsc_number: str, temp_base: Path, value_override: str = None) 
 
         # Step 2: Download component files with JLC2KiCad
         logging.info(f"  Downloading component files...")
+        # Only download if not already downloaded (or if resuming?)
+        # For simplicity, JLC2KiCad handles skipping if exists if configured, 
+        # but here we might want to ensure we have fresh files if not confirming
         if not run_jlc2kicad(lcsc_number, temp_dir):
             return False, "Download/Conversion failed"
 
+        # Step 2.5: Check for footprint issues (empty pads)
+        footprint_source = temp_dir / "temp_footprint"
+        if not footprint_source.exists():
+            footprint_source = temp_dir / "temp_footprint.pretty"
+            
+        if footprint_source.exists():
+            needs_patch = check_footprint_pads(footprint_source)
+            if needs_patch:
+                if patch_confirmed is None:
+                    logging.info("  ! Footprint has unnumbered pads. Requesting user confirmation.")
+                    return False, "CONFIRM_PATCH"
+                elif patch_confirmed is False:
+                    logging.info("  User declined patching. Will copy footprint As-Is.")
+                else:
+                    logging.info("  User confirmed patching. Will apply auto-numbering.")
+        
         # Generate the part name/ID
         part_id = generate_part_id(part_info)
         logging.info(f"  Part ID: {part_id}")
@@ -77,7 +104,7 @@ def process_part(lcsc_number: str, temp_base: Path, value_override: str = None) 
              component_value = value_override
              logging.info(f"  Value: {component_value} (User Override)")
         else:
-             # Fallback logic if no override provided (shouldn't happen with new GUI logic but good for safety)
+             # Fallback logic if no override provided
              extracted_val = extract_value_from_symbol(symbol_file)
              if extracted_val:
                  component_value = extracted_val
@@ -88,10 +115,13 @@ def process_part(lcsc_number: str, temp_base: Path, value_override: str = None) 
 
         # Step 3: Copy footprint (before symbol so we can set correct reference)
         logging.info(f"  Copying footprint...")
-        footprint_source = temp_dir / "temp_footprint"
-        if not footprint_source.exists():
-            footprint_source = temp_dir / "temp_footprint.pretty"
-        footprint_ref = copy_footprint(footprint_source, FOOTPRINTS_DIR, part_id)
+        
+        # Determine patch flag: default True unless explicitly declined
+        do_patch = True
+        if patch_confirmed is False:
+            do_patch = False
+            
+        footprint_ref = copy_footprint(footprint_source, FOOTPRINTS_DIR, part_id, patch_pads=do_patch)
         if footprint_ref:
             logging.info(f"    -> {footprint_ref}")
         else:
