@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
     QScrollArea, QMessageBox, QFormLayout, QGroupBox,
-    QDoubleSpinBox, QTextEdit, QComboBox
+    QDoubleSpinBox, QTextEdit, QComboBox, QCheckBox, QSizePolicy
 )
 
 from ...config import SYMBOLS_PATH
@@ -45,10 +45,13 @@ class EditTab(QWidget):
         self.search_field.setPlaceholderText("Search component to edit...")
         self.search_btn = QPushButton("Search")
         self.search_btn.setEnabled(False)
+        self.auto_search_switch = QCheckBox("Auto Search")
+        self.auto_search_switch.setChecked(True)
         
         search_layout = QHBoxLayout()
         search_layout.addWidget(self.search_field)
         search_layout.addWidget(self.search_btn)
+        search_layout.addWidget(self.auto_search_switch)
         layout.addLayout(search_layout)
 
         # Content Area (List + Form)
@@ -68,37 +71,30 @@ class EditTab(QWidget):
         
         # Value Field with Unit Helper
         self.edit_value = QLineEdit()
-        self.unit_combo = QComboBox()
-        self.unit_combo.setFixedWidth(80)
-        self.unit_combo.addItems([
-            "Unit...", 
-            # Resistance
-            "Ω", "kΩ", "MΩ", "mΩ", 
-            # Capacitance
-            "pF", "nF", "µF", "uF", "mF",
-            # Inductance
-            "nH", "µH", "mH", "H"
-        ])
+        # Value Field with Unit Helper
+        self.edit_value = QLineEdit()
+        self.add_unit_btn = QPushButton("Add Unit")
+        self.add_unit_btn.setToolTip("Open Unit Keypad")
         
         value_layout = QHBoxLayout()
-        value_layout.addWidget(self.edit_value)
-        value_layout.addWidget(self.unit_combo)
+        value_layout.addWidget(self.edit_value, stretch=4)
+        value_layout.addWidget(self.add_unit_btn, stretch=1)
         
         self.edit_footprint = QLineEdit()
         self.edit_package = QLineEdit()  # NEW: Package field
         self.edit_datasheet = QLineEdit()
         self.edit_odoo = QLineEdit()
-        self.edit_odoo.setPlaceholderText("(Optional)")
+        self.edit_odoo.setPlaceholderText("")
         
         # Manufacturer + Fetch
         self.edit_mfr = QLineEdit()
+        self.edit_mfr = QLineEdit()
         self.fetch_mfr_btn = QPushButton("Fetch")
-        self.fetch_mfr_btn.setFixedWidth(50)
         self.fetch_mfr_btn.setToolTip("Fetch Manufacturer, Description & Package from LCSC API")
         
         mfr_layout = QHBoxLayout()
-        mfr_layout.addWidget(self.edit_mfr)
-        mfr_layout.addWidget(self.fetch_mfr_btn)
+        mfr_layout.addWidget(self.edit_mfr, stretch=4)
+        mfr_layout.addWidget(self.fetch_mfr_btn, stretch=1)
         
         # Layout Order
         self.form_layout.addRow("MPN:", self.edit_mpn)
@@ -109,11 +105,19 @@ class EditTab(QWidget):
         self.form_layout.addRow("Manufacturer:", mfr_layout)
         self.form_layout.addRow("Odoo-ID:", self.edit_odoo)
         
+        # Make all Form Labels BOLD
+        for i in range(self.form_layout.rowCount()):
+             item = self.form_layout.itemAt(i, QFormLayout.LabelRole)
+             if item and item.widget():
+                 item.widget().setStyleSheet("font-weight: bold;")
+
         # Description (Moved here per request)
         self.edit_desc = QTextEdit()
-        self.edit_desc.setPlaceholderText("Component Description...")
+        self.edit_desc.setPlaceholderText("")
         self.edit_desc.setFixedHeight(80) 
-        self.form_layout.addRow("Description:", self.edit_desc)
+        desc_label = QLabel("Description:")
+        desc_label.setStyleSheet("font-weight: bold;")
+        self.form_layout.addRow(desc_label, self.edit_desc)
 
         # 3D Transform Group
         self.transform_group = QGroupBox("3D Model Transform")
@@ -127,26 +131,52 @@ class EditTab(QWidget):
         self.btn_to_inch.setToolTip("Divide current Offset values by 25.4")
         conv_layout.addWidget(self.btn_to_mm)
         conv_layout.addWidget(self.btn_to_inch)
-        t_layout.addRow("Tools:", conv_layout)
+        tools_label = QLabel("Tools:")
+        tools_label.setStyleSheet("font-weight: bold;")
+        t_layout.addRow(tools_label, conv_layout)
 
         def make_xyz_spins():
             spins = []
-            h_layout = QHBoxLayout()
-            for label in ["X", "Y", "Z"]:
+            container_layout = QHBoxLayout()
+            container_layout.setContentsMargins(0, 0, 0, 0)
+            
+            for i, label in enumerate(["X", "Y", "Z"]):
+                # Group for Label + Spin
+                group_layout = QHBoxLayout()
+                group_layout.setSpacing(5) # Small gap between X and Input
+                group_layout.setContentsMargins(0, 0, 0, 0)
+                
                 l = QLabel(label)
+                l.setStyleSheet("font-weight: bold;")
+                # Fix layout: minimal width for label
+                l.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+                
                 s = QDoubleSpinBox()
                 s.setRange(-1000.0, 1000.0)
                 s.setSingleStep(0.1)
                 s.setDecimals(4)
-                h_layout.addWidget(l)
-                h_layout.addWidget(s)
+                
+                group_layout.addWidget(l)
+                group_layout.addWidget(s)
+                
+                container_layout.addLayout(group_layout)
                 spins.append(s)
-            return h_layout, spins
+                
+                if i < 2: # Add flexible spacer between groups
+                   container_layout.addSpacing(20)
+                   
+            return container_layout, spins
             
         off_layout, self.off_spins = make_xyz_spins()
         rot_layout, self.rot_spins = make_xyz_spins()
-        t_layout.addRow("Offset (mm):", off_layout)
-        t_layout.addRow("Rotation (deg):", rot_layout)
+        
+        l_off = QLabel("Offset (mm):")
+        l_off.setStyleSheet("font-weight: bold;")
+        l_rot = QLabel("Rotation (deg):")
+        l_rot.setStyleSheet("font-weight: bold;")
+        
+        t_layout.addRow(l_off, off_layout)
+        t_layout.addRow(l_rot, rot_layout)
         
         self.form_layout.addRow(self.transform_group)
         
@@ -163,30 +193,73 @@ class EditTab(QWidget):
         self.save_btn.setEnabled(False)
         layout.addWidget(self.save_btn)
 
+    def auto_load_part(self, query: str):
+        """Automatically search for and select a part."""
+        self.search_field.setText(query)
+        self.search_components()
+        
+        # Try to find exact match
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            sym = item.data(Qt.UserRole)
+            if sym.get("mpn") == query or sym.get("lcsc") == query or sym.get("name") == query:
+                self.list_widget.setCurrentItem(item)
+                return
+        
+        # If no exact match, select first if exists
+        if self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+
     def _setup_connections(self):
-        # Live search on text change
-        self.search_field.textChanged.connect(self.search_components)
+        self._setup_search_connections()
         self.search_btn.clicked.connect(self.search_components)
+        self.auto_search_switch.toggled.connect(self._on_auto_search_toggle)
         self.list_widget.currentItemChanged.connect(self._on_select_component)
         self.fetch_mfr_btn.clicked.connect(self._fetch_manufacturer_info)
         self.save_btn.clicked.connect(self._save_changes)
         
         self.btn_to_mm.clicked.connect(lambda: self._convert_units(25.4))
         self.btn_to_inch.clicked.connect(lambda: self._convert_units(1/25.4))
+
+        self.add_unit_btn.clicked.connect(self._show_unit_dialog)
+
+    def _setup_search_connections(self):
+        try:
+            self.search_field.textChanged.disconnect()
+        except Exception:
+            pass
+            
+        if self.auto_search_switch.isChecked():
+            self.search_field.textChanged.connect(self.search_components)
+            # Enable search button anyway to allow manual refresh
+            self.search_btn.setEnabled(bool(self.search_field.text().strip()))
+        else:
+            self.search_field.textChanged.connect(self._on_input_change)
+            self.search_btn.setEnabled(bool(self.search_field.text().strip()))
+
+    def _on_input_change(self):
+        text = self.search_field.text().strip()
+        self.search_btn.setEnabled(bool(text))
+
+    def _on_auto_search_toggle(self):
+        self._setup_search_connections()
+        if self.auto_search_switch.isChecked() and self.search_field.text().strip():
+             self.search_components()
         
-        self.unit_combo.activated[str].connect(self._on_unit_selected)
+    def _show_unit_dialog(self):
+        from ..dialogs import UnitKeypadDialog
+        dlg = UnitKeypadDialog(self)
+        dlg.unit_selected.connect(self._on_unit_selected)
+        dlg.exec_()
 
     def _on_unit_selected(self, unit):
-        if unit == "Unit...":
-            return
         current_text = self.edit_value.text().strip()
         self.edit_value.setText(current_text + unit)
-        self.unit_combo.setCurrentIndex(0) # Reset combo
 
     def search_components(self):
         """Execute search for components to edit."""
         query = self.search_field.text().strip().lower()
-        # Enable button if there is text (visual only, since search is live)
+        # Enable button if there is text
         self.search_btn.setEnabled(bool(query))
         
         self.list_widget.clear()
@@ -222,17 +295,24 @@ class EditTab(QWidget):
             self.status_label.setText("No components found.")
             return
 
+        from ..result_widget import SearchResultWidget
+
         for sym in results:
             mpn = sym.get("mpn") or sym.get("name")
             lcsc = sym.get("lcsc", "")
             if not lcsc:
                  lcsc = sym.get("properties", {}).get("LCSC", "?")
             
-            # Format: MPN - [LCSC]
-            display_text = f"{mpn} - [{lcsc}]"
-            item = QListWidgetItem(display_text)
-            item.setData(Qt.UserRole, sym)
+            # Format: MPN - [LCSC] (Text part) - Link handled by widget
+            display_text = f"{mpn} - [{lcsc}] - "
+            
+            item = QListWidgetItem()
+            widget = SearchResultWidget(display_text, lcsc, item, self.list_widget)
+            item.setSizeHint(widget.sizeHint())
+            
             self.list_widget.addItem(item)
+            self.list_widget.setItemWidget(item, widget)
+            item.setData(Qt.UserRole, sym) # Still store data on item for selection
             
         self.status_label.setText(f"{len(results)} component(s) found.")
 
@@ -240,7 +320,7 @@ class EditTab(QWidget):
         self.edit_mpn.clear()
         self.edit_value.clear()
         self.edit_footprint.clear()
-        self.edit_package.clear() # NEW
+        self.edit_package.clear()
         self.edit_datasheet.clear()
         self.edit_desc.clear()
         self.edit_odoo.clear()
@@ -261,7 +341,7 @@ class EditTab(QWidget):
         self.edit_mpn.setText(sym.get("mpn", "")) 
         self.edit_value.setText(props.get("Value", ""))
         self.edit_footprint.setText(props.get("Footprint", ""))
-        self.edit_package.setText(props.get("Package", "")) # NEW
+        self.edit_package.setText(props.get("Package", ""))
         self.edit_datasheet.setText(props.get("Datasheet", ""))
         self.edit_desc.setText(props.get("Description", ""))
         self.edit_odoo.setText(props.get("Odoo-ID", ""))

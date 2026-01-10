@@ -1,12 +1,24 @@
 
 import logging
 import shutil
+import os
+from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from ..config import TEMP_DIR
 from ..lcsc_api import fetch_part_info
 from ..footprint_validator import validate_footprint
 from ..part_processor import process_part
+
+class SignalLogHandler(logging.Handler):
+    """Log handler that emits a signal for each log record."""
+    def __init__(self, signal):
+        super().__init__()
+        self.signal = signal
+
+    def emit(self, record):
+        msg = self.format(record)
+        self.signal.emit(msg)
 
 class SearchWorker(QThread):
     """Worker thread for searching parts."""
@@ -32,32 +44,37 @@ class SearchWorker(QThread):
             self.error.emit(str(e))
 
 
-class AddWorker(QThread):
-    """Worker thread for adding parts to library."""
-
+class AddPartWorker(QThread):
     finished = pyqtSignal(bool, str)
-    error = pyqtSignal(str)
+    log_message = pyqtSignal(str)
 
-    def __init__(self, lcsc: str, value: str = None):
+    def __init__(self, lcsc_number, value_override=None, patch_confirmed=None):
         super().__init__()
-        self.lcsc = lcsc
-        self.value = value
+        self.lcsc_number = lcsc_number
+        self.value_override = value_override
+        self.patch_confirmed = patch_confirmed
+        self.temp_dir = Path(os.getenv("TEMP")) / "apium_kicad_import"
 
     def run(self):
+        # Configure logging to emit signals
+        handler = SignalLogHandler(self.log_message)
+        logging.getLogger().addHandler(handler)
+
         try:
-            logging.info(f"Adding part: {self.lcsc}")
-            # Create temp directory
-            TEMP_DIR.mkdir(parents=True, exist_ok=True)
-
-            success, message = process_part(self.lcsc, TEMP_DIR, value_override=self.value)
-
-            # Cleanup temp directory
-            try:
-                shutil.rmtree(TEMP_DIR)
-            except Exception as e:
-                logging.warning(f"Failed to cleanup temp dir: {e}")
-
+            success, message = process_part(
+                self.lcsc_number, 
+                self.temp_dir, 
+                value_override=self.value_override,
+                patch_confirmed=self.patch_confirmed
+            )
             self.finished.emit(success, message)
         except Exception as e:
-            logging.error(f"Add failed: {e}")
-            self.error.emit(str(e))
+            self.finished.emit(False, str(e))
+        finally:
+            logging.getLogger().removeHandler(handler)
+            # Cleanup temp directory
+            try:
+                if self.temp_dir.exists():
+                    shutil.rmtree(self.temp_dir)
+            except Exception as e:
+                logging.warning(f"Failed to cleanup temp dir: {e}")

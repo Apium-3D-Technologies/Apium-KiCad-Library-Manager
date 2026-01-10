@@ -85,7 +85,8 @@ class RemoveTab(QWidget):
             
         if self.auto_search_switch.isChecked():
             self.search_field.textChanged.connect(self.search_components)
-            self.search_btn.setEnabled(False)
+            # Enable button to allow manual refresh
+            self.search_btn.setEnabled(bool(self.search_field.text().strip()))
         else:
             self.search_field.textChanged.connect(self._on_input_change)
             self.search_btn.setEnabled(bool(self.search_field.text().strip()))
@@ -102,6 +103,9 @@ class RemoveTab(QWidget):
     def search_components(self):
         """Perform search based on input."""
         query = self.search_field.text().strip().lower()
+        # Ensure button stays enabled if text exists
+        self.search_btn.setEnabled(bool(query))
+        
         self.list_widget.clear()
         self.details_label.setText("")
         self.remove_btn.setEnabled(False)
@@ -135,13 +139,23 @@ class RemoveTab(QWidget):
             self.status_label.setText("No matching components found.")
             return
 
+        from ..result_widget import SearchResultWidget
+
         for sym in results:
             lcsc_disp = sym.get("lcsc", "")
             if not lcsc_disp:
                 lcsc_disp = sym.get("properties", {}).get("LCSC", "")
-            item = QListWidgetItem(f"{sym['name']} - [{lcsc_disp}]")
-            item.setData(Qt.UserRole, sym)
+            
+            display_text = f"{sym['name']} - [{lcsc_disp}] - "
+            
+            item = QListWidgetItem()
+            widget = SearchResultWidget(display_text, lcsc_disp, item, self.list_widget)
+            item.setSizeHint(widget.sizeHint())
+            
             self.list_widget.addItem(item)
+            self.list_widget.setItemWidget(item, widget)
+            item.setData(Qt.UserRole, sym)
+
         self.status_label.setText(f"{len(results)} component(s) found.")
 
     def _on_select_component(self, current, previous):
@@ -150,10 +164,13 @@ class RemoveTab(QWidget):
         if not current:
             return
         sym = current.data(Qt.UserRole)
-        details = f"<b>Name:</b> {sym['name']}<br><b>MPN:</b> {sym.get('mpn', '')}<br><b>LCSC:</b> {sym.get('lcsc', '')}<br>"
-        details += "<b>Properties:</b><br>"
+        # Styled details using HTML equivalent to Add Tab for consistency (simplified)
+        details = f"<span style='font-weight:bold;'>Name:</span> {sym['name']}<br>"
+        details += f"<span style='font-weight:bold;'>MPN:</span> {sym.get('mpn', '')}<br>"
+        details += f"<span style='font-weight:bold;'>LCSC:</span> {sym.get('lcsc', '')}<br>"
+        details += "<br><span style='font-weight:bold;'>Properties:</span><br>"
         for k, v in sym.get("properties", {}).items():
-            details += f"{k}: {v}<br>"
+            details += f"<span style='font-weight:bold;'>{k}:</span> {v}<br>"
         self.details_label.setText(details)
         self.remove_btn.setEnabled(True)
         self.details_scroll.verticalScrollBar().setValue(0)
@@ -182,7 +199,7 @@ class RemoveTab(QWidget):
                 if error_msg:
                     self.status_label.setText(error_msg)
                 else:
-                    self.status_label.setText(f"? Component '{sym['name']}' removed.")
+                    self.status_label.setText(f"✓ Component '{sym['name']}' removed.")
                 
                 # Update List
                 self.list_widget.takeItem(self.list_widget.currentRow())

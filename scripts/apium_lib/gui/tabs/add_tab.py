@@ -7,19 +7,23 @@ from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QProgressBar, QMessageBox, 
-    QScrollArea, QFrame
+    QScrollArea, QFrame, QGroupBox
 )
 
 from ...config import SYMBOLS_PATH
 from ...library_ops import parse_symbols_from_library
 from ..utils import ClickableLabel
-from ..workers import SearchWorker, AddWorker
+from ..workers import SearchWorker, AddPartWorker
 from ...utils import extract_lcsc_number
+from PyQt5.QtCore import pyqtSignal
 
 class AddTab(QWidget):
     """
     Tab for adding new components to the library from LCSC/JLCPCB.
     """
+    # Signal emitted when a component is added: (part_id, edit_requested)
+    component_added = pyqtSignal(str, bool)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         
@@ -28,6 +32,7 @@ class AddTab(QWidget):
         self.part_info: Optional[dict] = None
         self.active_field: Optional[str] = None
         self.worker = None
+        self._edit_requested = False
 
         self._create_layout()
         self._setup_connections()
@@ -43,9 +48,10 @@ class AddTab(QWidget):
         title_label.setFont(title_font)
         layout.addWidget(title_label)
 
-        # JLCPCB Part No.
+        # JLC No. / LCSC
         jlcpcb_layout = QHBoxLayout()
-        jlcpcb_label = QLabel("JLCPCB Part No.:")
+        jlcpcb_label = QLabel("JLC No. / LCSC:")
+        jlcpcb_label.setStyleSheet("font-weight: bold;")
         jlcpcb_label.setFixedWidth(120)
         self.jlcpcb_entry = QLineEdit()
         self.jlcpcb_entry.setPlaceholderText("e.g. C137099")
@@ -59,6 +65,7 @@ class AddTab(QWidget):
         # Mfr. Part No.
         mfr_layout = QHBoxLayout()
         mfr_label = QLabel("Mfr. Part No.:")
+        mfr_label.setStyleSheet("font-weight: bold;")
         mfr_label.setFixedWidth(120)
         self.mfr_entry = QLineEdit()
         self.mfr_entry.setPlaceholderText("e.g. RC1210FR-07220RL")
@@ -72,6 +79,7 @@ class AddTab(QWidget):
         # JLC Parts Link
         link_layout = QHBoxLayout()
         self.link_label = ClickableLabel("JLC Parts Link:", "https://jlcpcb.com/parts")
+        self.link_label.setStyleSheet("font-weight: bold; color: #4a90e2;") # Link color also bold
         self.link_label.setFixedWidth(120)
         self.link_entry = QLineEdit()
         self.link_entry.setPlaceholderText("e.g. https://jlcpcb.com/partdetail/...")
@@ -91,6 +99,7 @@ class AddTab(QWidget):
         # Value Field
         value_layout = QHBoxLayout()
         value_label = QLabel("Value:")
+        value_label.setStyleSheet("font-weight: bold;")
         value_label.setFixedWidth(120)
         self.value_entry = QLineEdit()
         self.value_entry.setPlaceholderText("Component Value (default: MPN)")
@@ -115,15 +124,16 @@ class AddTab(QWidget):
         status_layout.addStretch()
         layout.addLayout(status_layout)
 
-        # Info Display area
-        info_container = QWidget()
-        info_layout = QVBoxLayout(info_container)
-        info_layout.setContentsMargins(0, 0, 0, 0)
-        
+        # Validation Message (Moved outside box)
         self.validation_label = QLabel("")
         self.validation_label.setWordWrap(True)
-        info_layout.addWidget(self.validation_label)
+        layout.addWidget(self.validation_label)
 
+        # Info Display area (Boxed)
+        self.info_group = QGroupBox("Part Details")
+        info_layout = QVBoxLayout(self.info_group)
+        info_layout.setContentsMargins(10, 15, 10, 10) # Add padding inside box
+        
         self.info_label = QLabel("")
         self.info_label.setWordWrap(True)
         self.info_scroll = QScrollArea()
@@ -131,7 +141,8 @@ class AddTab(QWidget):
         self.info_scroll.setWidget(self.info_label)
         self.info_scroll.setFrameShape(QScrollArea.NoFrame)
         info_layout.addWidget(self.info_scroll)
-        layout.addWidget(info_container)
+        
+        layout.addWidget(self.info_group)
 
         # Action Buttons
         button_layout = QHBoxLayout()
@@ -140,8 +151,12 @@ class AddTab(QWidget):
         self.search_btn.setEnabled(False)
         self.add_btn = QPushButton("Add")
         self.add_btn.setEnabled(False)
+        self.add_edit_btn = QPushButton("Add && Edit") # NEW
+        self.add_edit_btn.setEnabled(False)
+        
         button_layout.addWidget(self.search_btn)
         button_layout.addWidget(self.add_btn)
+        button_layout.addWidget(self.add_edit_btn)
         layout.addLayout(button_layout)
 
         # Store entries mapping for easy access
@@ -151,6 +166,68 @@ class AddTab(QWidget):
             "link": (self.link_entry, self.link_clear_btn),
             "value": (self.value_entry, self.value_clear_btn)
         }
+
+    # ... (skipping to _on_search_complete for icon fix)
+
+    def _on_search_complete(self, lcsc: str, part_info: dict, validation_result: dict):
+        self._show_progress(False)
+        self.current_lcsc = lcsc
+        self._set_controls_enabled(True)
+
+        # Validation Message
+        if validation_result:
+            if not validation_result.get("valid", True):
+                warning = validation_result.get("warning", "Unknown footprint issue")
+                self.validation_label.setText(f"<span style='color:red;'>⚠ {warning}<br>You may want to look for an alternative part.</span>")
+            else:
+                self.validation_label.setText(f"<span style='color:green;'>✓ Footprint Pads OK</span>")
+        else:
+            self.validation_label.setText("")
+
+        # Formatting Info (unchanged logic, just context)
+        # ...
+
+        # Ensure links open
+        self.info_label.setOpenExternalLinks(True)
+        
+        if part_info.get("mpn"):
+             self.value_entry.setText(part_info["mpn"])
+             mfr = part_info.get("manufacturer", "")
+             status_text = f"✓ Part found: {part_info['mpn']}"
+             if mfr: status_text += f" ({mfr})"
+             self._set_status(status_text, "success")
+        else:
+             self.value_entry.setText(lcsc)
+             self._set_status(f"✓ Part found: {lcsc}", "success")
+             
+        # Enable Value editing
+        self.value_entry.setEnabled(True)
+        self.value_clear_btn.setEnabled(True)
+        self._update_button_states()
+
+    # ... (skipping to _on_add_complete)
+
+    def _on_add_complete(self, success: bool, result_msg: str):
+        self._show_progress(False)
+        
+        if not success and result_msg == "CONFIRM_PATCH":
+            self._handle_patch_confirmation()
+            return
+            
+        if success:
+            self._set_status(f"Successfully added: {result_msg}", "success")
+            self._clear_all_fields()
+        else:
+            self._set_status(f"Failed to add part: {result_msg}", "error")
+        self._set_controls_enabled(True)
+        self._update_button_states()
+
+        if enabled:
+            self._update_button_states()
+        else:
+            self.search_btn.setEnabled(False)
+            self.add_btn.setEnabled(False)
+            self.add_edit_btn.setEnabled(False)
 
     def _setup_connections(self):
         self.jlcpcb_entry.textChanged.connect(lambda: self._on_input_change("jlcpcb"))
@@ -166,7 +243,8 @@ class AddTab(QWidget):
         self.mfr_entry.returnPressed.connect(self._on_search)
         self.link_entry.returnPressed.connect(self._on_search)
         self.search_btn.clicked.connect(self._on_search)
-        self.add_btn.clicked.connect(self._on_add)
+        self.add_btn.clicked.connect(lambda: self._on_add(edit=False))
+        self.add_edit_btn.clicked.connect(lambda: self._on_add(edit=True))
 
     def _on_input_change(self, field_name: str):
         entry, _ = self.entries[field_name]
@@ -228,13 +306,6 @@ class AddTab(QWidget):
         self.info_label.setText("")
         self.validation_label.setText("")
 
-    def _update_button_states(self):
-        has_input = any(self.entries[k][0].text().strip() for k in ["jlcpcb", "mfr", "link"])
-        # Enable search if we have input and haven't found a result yet
-        self.search_btn.setEnabled(has_input and self.current_lcsc is None)
-        # Enable Add if we have a resolved LCSC number
-        self.add_btn.setEnabled(bool(self.current_lcsc))
-
     def _set_status(self, message: str, status_type: str = "info"):
         if status_type == "success":
             self.status_label.setStyleSheet("color: green;")
@@ -271,6 +342,7 @@ class AddTab(QWidget):
         else:
             self.search_btn.setEnabled(False)
             self.add_btn.setEnabled(False)
+            self.add_edit_btn.setEnabled(False)
 
     def _get_search_input(self) -> Optional[str]:
         for k in ["jlcpcb", "mfr", "link"]:
@@ -311,9 +383,9 @@ class AddTab(QWidget):
         if validation_result:
             if not validation_result.get("valid", True):
                 warning = validation_result.get("warning", "Unknown footprint issue")
-                self.validation_label.setText(f"<span style='color:red;'>? {warning}<br>You may want to look for an alternative part.</span>")
+                self.validation_label.setText(f"<span style='color:red;'>{warning}<br>You may want to look for an alternative part.</span>")
             else:
-                self.validation_label.setText(f"<span style='color:green;'>? Footprint Pads OK</span>")
+                self.validation_label.setText(f"<span style='color:green;'>Footprint Pads OK</span>")
         else:
             self.validation_label.setText("")
 
@@ -321,51 +393,74 @@ class AddTab(QWidget):
         self.part_info = part_info
         
         def _format_info(info):
-            lines = []
+            # Styled HTML Table for better aesthetics
+            html = """
+            <style>
+                table {
+                    border-collapse: collapse;
+                    width: 100%;
+                    font-family: 'Century Gothic', sans-serif;
+                }
+                td.label {
+                    font-weight: bold;
+                    color: #e0e0e0;
+                    padding: 4px 8px 4px 0;
+                    vertical-align: top;
+                    width: 120px;
+                }
+                td.value {
+                    color: #ffffff;
+                    padding: 4px 0;
+                }
+                a { color: #4a90e2; text-decoration: none; font-weight: bold; }
+            </style>
+            <table>
+            """
             
-            # Common fields
+            rows = []
+            
             mpn = info.get("mpn", "")
             mfr = info.get("manufacturer", "")
             lcsc_num = info.get("lcsc", "")
             package = info.get("package", "")
             datasheet = info.get("datasheet", "")
             desc = info.get("description", "")
-            
-            if mpn:
-                lines.append(f"<b>MPN:</b> {mpn}")
-            if mfr:
-                 lines.append(f"<b>Manufacturer:</b> {mfr}")
-            
-            # Show Value prediction
-            # Logic matches part_processor fallback: Value is MPN by default if no direct match logic
-            value_preview = mpn if mpn else "Unknown"
-            lines.append(f"<b>Value (Auto):</b> {value_preview}")
+            basic = info.get("basic", "Unknown")
+            price = info.get("price", "-")
+            stock = info.get("stock", "")
 
-            if lcsc_num:
-                lines.append(f"<b>LCSC:</b> {lcsc_num}")
+            if mpn: rows.append(("MPN", mpn))
+            if mfr: rows.append(("Manufacturer", mfr))
             
-            if package:
-                lines.append(f"<b>Footprint/Package:</b> {package}")
+            # Value prediction
+            val = mpn if mpn else "Unknown"
+            rows.append(("Value (Auto)", val))
+
+            if lcsc_num: rows.append(("LCSC", lcsc_num))
+            if package: rows.append(("Package", package))
             
             if datasheet:
-                 lines.append(f"<b>Datasheet:</b> <a href='{datasheet}'>Open PDF</a>")
-
-            if desc:
-                lines.append(f"<b>Description:</b> {desc}")
-                
-            basic = info.get("basic", "Unknown")
+                rows.append(("Datasheet", f"<a href='{datasheet}'>Open PDF</a>"))
+            
             if basic == "Basic":
-                lines.append(f"<b>Type:</b> <span style='color:green; font-weight:bold;'>Basic</span>")
+                rows.append(("Type", "<span style='color:#4caf50; font-weight:bold;'>Basic</span>"))
             elif basic == "Extended":
-                 lines.append(f"<b>Type:</b> <span style='color:orange; font-weight:bold;'>Extended</span>")
+                 rows.append(("Type", "<span style='color:#ff9800; font-weight:bold;'>Extended</span>"))
             else:
-                 lines.append(f"<b>Type:</b> {basic}")
+                 rows.append(("Type", basic))
 
-            lines.append(f"<b>Price:</b> {info.get('price', '-')}")
-            if info.get("stock"):
-                 lines.append(f"<b>Stock:</b> {info['stock']}")
-                 
-            return "<br>".join(lines)
+            rows.append(("Price", price))
+            if stock: rows.append(("Stock", stock))
+            
+            if desc:
+                # Description often long, maybe separate logic or just row
+                rows.append(("Description", desc))
+
+            for label, val in rows:
+                html += f"<tr><td class='label'>{label}:</td><td class='value'>{val}</td></tr>"
+            
+            html += "</table>"
+            return html
 
         self.info_label.setText(_format_info(part_info))
         
@@ -375,12 +470,12 @@ class AddTab(QWidget):
         if part_info.get("mpn"):
              self.value_entry.setText(part_info["mpn"])
              mfr = part_info.get("manufacturer", "")
-             status_text = f"? Part found: {part_info['mpn']}"
+             status_text = f"Part found: {part_info['mpn']}"
              if mfr: status_text += f" ({mfr})"
              self._set_status(status_text, "success")
         else:
              self.value_entry.setText(lcsc)
-             self._set_status(f"? Part found: {lcsc}", "success")
+             self._set_status(f"Part found: {lcsc}", "success")
              
         # Enable Value editing
         self.value_entry.setEnabled(True)
@@ -393,9 +488,22 @@ class AddTab(QWidget):
         self._set_status(f"Search failed: {error_msg}", "error")
         self.info_label.setText("")
 
-    def _on_add(self):
+    def _update_button_states(self):
+        has_input = any(self.entries[k][0].text().strip() for k in ["jlcpcb", "mfr", "link"])
+        # Enable search if we have input and haven't found a result yet
+        self.search_btn.setEnabled(has_input and self.current_lcsc is None)
+        # Enable Add if we have a resolved LCSC number
+        can_add = bool(self.current_lcsc)
+        self.add_btn.setEnabled(can_add)
+        self.add_edit_btn.setEnabled(can_add)
+
+    # ... (other methods unchanged)
+
+    def _on_add(self, edit: bool = False):
         if not self.current_lcsc:
             return
+            
+        self._edit_requested = edit
         
         # Check for duplicates
         symbols = parse_symbols_from_library(SYMBOLS_PATH)
@@ -410,27 +518,70 @@ class AddTab(QWidget):
             if QMessageBox.question(self, "Duplicate", f"MPN '{self.part_info['mpn']}' already exists. Add anyway?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.No:
                  return
 
+        user_value = self.value_entry.text().strip()
+        self._run_add_worker(user_value)
+
+    def _run_add_worker(self, user_value: str, patch_confirmed: Optional[bool] = None):
         self._set_controls_enabled(False)
-        self._set_status("Adding part to library...")
+        self._set_status("Adding component...", "info")
         self._show_progress(True)
         
-        user_value = self.value_entry.text().strip()
-        self.worker = AddWorker(self.current_lcsc, value=user_value)
+        self.worker = AddPartWorker(
+            lcsc_number=self.current_lcsc,
+            value_override=user_value,
+            patch_confirmed=patch_confirmed
+        )
         self.worker.finished.connect(self._on_add_complete)
-        self.worker.error.connect(self._on_add_error)
         self.worker.start()
+
+    # ...
 
     def _on_add_complete(self, success: bool, result_msg: str):
         self._show_progress(False)
+        
+        if not success and result_msg == "CONFIRM_PATCH":
+            self._handle_patch_confirmation()
+            return
+            
         if success:
-            self._set_status(f"? Successfully added: {result_msg}", "success")
+            self._set_status(f"Successfully added: {result_msg}", "success")
+            
+            # Emit signal for Main Window to handle
+            self.component_added.emit(result_msg, self._edit_requested)
+            
             self._clear_all_fields()
         else:
             self._set_status(f"Failed to add part: {result_msg}", "error")
         self._set_controls_enabled(True)
         self._update_button_states()
 
-    def _on_add_error(self, error_msg: str):
-        self._show_progress(False)
-        self._set_controls_enabled(True)
-        self._set_status(f"Error: {error_msg}", "error")
+    def _handle_patch_confirmation(self):
+        msg_box = QMessageBox(self)
+        msg_box.setWindowTitle("Footprint Patching Required")
+        msg_box.setText("The downloaded footprint has unnumbered pads (empty pad numbers).")
+        msg_box.setInformativeText(
+            "<b>Auto-Match</b>: Automatically numbers pads spatially (left-to-right, top-to-bottom). Recommended for 2-pin parts.<br>"
+            "<b>Add As-Is</b>: Keeps pads unnumbered. Ratsnest lines might not show in PCB Editor.<br>"
+            "<b>Cancel</b>: Abort adding this part."
+        )
+        msg_box.setIcon(QMessageBox.Warning)
+        
+        btn_auto = msg_box.addButton("Auto-Match", QMessageBox.YesRole)
+        btn_asis = msg_box.addButton("Add As-Is", QMessageBox.NoRole)
+        btn_cancel = msg_box.addButton("Cancel", QMessageBox.RejectRole)
+        
+        msg_box.exec_()
+        
+        clicked_button = msg_box.clickedButton()
+        user_value = self.value_entry.text().strip()
+        
+        if clicked_button == btn_auto:
+            self._run_add_worker(user_value, patch_confirmed=True)
+        elif clicked_button == btn_asis:
+            self._run_add_worker(user_value, patch_confirmed=False)
+        else:
+            self._set_status("Add cancelled by user.", "info")
+            self._set_controls_enabled(True)
+            self._update_button_states()
+
+
