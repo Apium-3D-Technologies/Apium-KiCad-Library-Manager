@@ -76,15 +76,15 @@ class EditTab(QWidget):
         self.edit_mpn = QLineEdit()
         
         # Value Field with Unit Helper
-        self.edit_value = QLineEdit()
         # Value Field with Unit Helper
         self.edit_value = QLineEdit()
         self.add_unit_btn = QPushButton("Add Unit")
         self.add_unit_btn.setToolTip("Open Unit Keypad")
+        self.add_unit_btn.setFixedWidth(120)
         
         value_layout = QHBoxLayout()
-        value_layout.addWidget(self.edit_value, stretch=4)
-        value_layout.addWidget(self.add_unit_btn, stretch=1)
+        value_layout.addWidget(self.edit_value) # Takes remaining space
+        value_layout.addWidget(self.add_unit_btn)
         
         self.edit_footprint = QLineEdit()
         self.edit_package = QLineEdit()
@@ -94,24 +94,28 @@ class EditTab(QWidget):
         
         # Manufacturer + Fetch
         self.edit_mfr = QLineEdit()
-        self.edit_mfr = QLineEdit()
         self.fetch_mfr_btn = QPushButton("Fetch")
         self.fetch_mfr_btn.setToolTip("Fetch Manufacturer, Description & Package from LCSC API")
+        self.fetch_mfr_btn.setFixedWidth(120)
         
         mfr_layout = QHBoxLayout()
-        mfr_layout.addWidget(self.edit_mfr, stretch=4)
-        mfr_layout.addWidget(self.fetch_mfr_btn, stretch=1)
+        mfr_layout.addWidget(self.edit_mfr)
+        mfr_layout.addWidget(self.fetch_mfr_btn)
+        
+        self.edit_ref = QLineEdit()
         
         # Layout Order
         self.form_layout.addRow("MPN / Part-Nr:", self.edit_mpn)
+        self.form_layout.addRow("Reference:", self.edit_ref)
         self.form_layout.addRow("Value:", value_layout) # Updated row
         
         # Footprint Row with Remap
         fp_layout = QHBoxLayout()
-        fp_layout.addWidget(self.edit_footprint, stretch=4)
+        fp_layout.addWidget(self.edit_footprint)
         self.remap_btn = QPushButton("Remap Pads")
         self.remap_btn.setToolTip("Visually map Symbol Pins to Footprint Pads")
-        fp_layout.addWidget(self.remap_btn, stretch=1)
+        self.remap_btn.setFixedWidth(120)
+        fp_layout.addWidget(self.remap_btn)
         self.form_layout.addRow("Footprint:", fp_layout)
         
         self.form_layout.addRow("Package:", self.edit_package)
@@ -320,21 +324,21 @@ class EditTab(QWidget):
             if not lcsc:
                  lcsc = sym.get("properties", {}).get("LCSC", "?")
             
-            # Format: MPN - [LCSC] (Text part) - Link handled by widget
-            display_text = f"{mpn} - [{lcsc}] - "
-            
+            # format: MPN - [LCSC] - Open JLC Parts
+            # Created via custom widget
             item = QListWidgetItem()
-            widget = SearchResultWidget(display_text, lcsc, item, self.list_widget)
+            widget = SearchResultWidget(mpn, lcsc, item, self.list_widget)
             item.setSizeHint(widget.sizeHint())
             
             self.list_widget.addItem(item)
             self.list_widget.setItemWidget(item, widget)
-            item.setData(Qt.UserRole, sym) # Still store data on item for selection
+            item.setData(Qt.UserRole, sym)
             
         self.status_label.setText(f"{len(results)} component(s) found.")
 
     def _clear_form(self):
         self.edit_mpn.clear()
+        self.edit_ref.clear() # Clear Reference
         self.edit_value.clear()
         self.edit_footprint.clear()
         self.edit_package.clear()
@@ -356,6 +360,7 @@ class EditTab(QWidget):
         props = sym.get("properties", {})
         
         self.edit_mpn.setText(sym.get("mpn", "")) 
+        self.edit_ref.setText(props.get("Reference", "")) # Load Reference
         self.edit_value.setText(props.get("Value", ""))
         self.edit_footprint.setText(props.get("Footprint", ""))
         self.edit_package.setText(props.get("Package", ""))
@@ -438,6 +443,7 @@ class EditTab(QWidget):
         new_props = {
             "MPN": self.edit_mpn.text().strip(),
             "Part-Nr.": self.edit_mpn.text().strip(), # Mirrored from MPN
+            "Reference": self.edit_ref.text().strip(), # Save Reference
             "Value": self.edit_value.text().strip(),
             "Footprint": self.edit_footprint.text().strip(),
             "Package": self.edit_package.text().strip(), # NEW

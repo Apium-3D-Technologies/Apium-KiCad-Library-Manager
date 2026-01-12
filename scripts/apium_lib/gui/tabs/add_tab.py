@@ -105,13 +105,27 @@ class AddTab(QWidget):
         line.setStyleSheet("background-color: #808080;") # Ensure visibility
         layout.addWidget(line)
 
-        # Value Field
+        # Value Row (Reference + Value)
         value_layout = QHBoxLayout()
+        
+        # Reference Field
+        ref_label = QLabel("Reference:")
+        ref_label.setStyleSheet("font-weight: bold;")
+        ref_label.setFixedWidth(80)
+        self.ref_entry = QLineEdit()
+        self.ref_entry.setPlaceholderText("U")
+        self.ref_entry.setEnabled(False) # Enabled after search
+        
+        value_layout.addWidget(ref_label)
+        value_layout.addWidget(self.ref_entry, stretch=1)
+        value_layout.addSpacing(20)
+
+        # Value Field
         value_label = QLabel("Value:")
         value_label.setStyleSheet("font-weight: bold;")
-        value_label.setFixedWidth(120)
+        value_label.setFixedWidth(60) # Smaller fixed width
         self.value_entry = QLineEdit()
-        self.value_entry.setPlaceholderText("Component Value (default: MPN)")
+        self.value_entry.setPlaceholderText("Component Value")
         self.value_entry.setEnabled(False)
         
         # Add Unit Button
@@ -125,7 +139,7 @@ class AddTab(QWidget):
         self.value_clear_btn.setEnabled(False)
         
         value_layout.addWidget(value_label)
-        value_layout.addWidget(self.value_entry)
+        value_layout.addWidget(self.value_entry, stretch=1)
         value_layout.addWidget(self.add_unit_btn)
         value_layout.addWidget(self.value_clear_btn)
         layout.addLayout(value_layout)
@@ -426,6 +440,139 @@ class AddTab(QWidget):
         # Formatting Info
         self.part_info = part_info
         
+        # ... (rest of search/update logic)
+        self._update_part_info()
+
+    def _update_part_info(self):
+        """Update UI with fetched part information."""
+        logging.info(f"update_part_info called. part_info type: {type(self.part_info)}")
+        if self.part_info is None or not isinstance(self.part_info, dict):
+            logging.warning("part_info is None or valid dict, skipping update.")
+            return
+
+        # 1. Populate basic fields
+        mfr = self.part_info.get("manufacturer", "")
+        
+        # Block signals to prevent _on_input_change from clearing self.part_info
+        self.mfr_entry.blockSignals(True)
+        self.mfr_entry.setText(mfr)
+        self.mfr_entry.blockSignals(False)
+        
+        # 2. Populate Value (Default to MPN if Value not set)
+        mpn = self.part_info.get("mpn", "")
+        
+        self.value_entry.blockSignals(True)
+        self.value_entry.setText(mpn)
+        self.value_entry.blockSignals(False)
+        
+        # 3. Formatted Info Display (HTML Table)
+        def _format_info(info):
+            html = """
+            <style>
+                table { border-collapse: collapse; width: 100%; font-family: 'Century Gothic', sans-serif; }
+                td.label { font-weight: bold; color: #a0a0a0; padding: 4px 8px 4px 0; vertical-align: top; width: 120px; }
+                td.value { padding: 4px 0; vertical-align: top; } 
+                a { color: #4a90e2; text-decoration: none; font-weight: bold; }
+            </style>
+            <table>
+            """
+            
+            # Helper for Type color
+            basic_info = info.get("basic", "Unknown")
+            if basic_info == "Basic":
+                type_html = "<span style='color:#4caf50; font-weight:bold;'>Basic</span>"
+            elif basic_info == "Extended":
+                type_html = "<span style='color:#ff9800; font-weight:bold;'>Extended</span>"
+            else:
+                type_html = basic_info
+
+            # Add rows
+            fields = {
+                "Manufacturer": info.get("manufacturer"),
+                "MPN": info.get("mpn"),
+                "LCSC": info.get("lcsc"), # Added LCSC
+                "Type": type_html,        # Added Type
+                "Description": info.get("description"),
+                "Package": info.get("package"),
+                "Stock": info.get("stock"),
+                "Price": info.get("price"),
+                "Category": info.get("category"),
+                "Datasheet": f"<a href='{info.get('datasheet')}'>Link</a>" if info.get("datasheet") else ""
+            }
+            
+            for label, val in fields.items():
+                if val:
+                    html += f"<tr><td class='label'>{label}:</td><td class='value'>{val}</td></tr>"
+            
+            html += "</table>"
+            return html
+
+        self.info_label.setText(_format_info(self.part_info))
+        self.info_label.setOpenExternalLinks(True)
+        
+        # 3. Update Description/Intro for guessing
+        desc = self.part_info.get("description", "")
+        intro = self.part_info.get("intro", "") or desc
+        
+        # 4. Auto-guess Reference
+        category = self.part_info.get("category", "")
+        ref_designator = self._guess_reference(intro, mpn, category)
+        self.ref_entry.setText(ref_designator)
+        
+        # Enable extended controls
+        self.value_entry.setEnabled(True)
+        self.add_unit_btn.setEnabled(True)
+        self.value_clear_btn.setEnabled(True)
+        self.ref_entry.setEnabled(True)
+        
+        # Check source availability
+        sources = self.part_info.get("sources", {})
+        self._ref_sources["symbol"] = sources.get("symbol")
+        self._ref_sources["footprint"] = sources.get("footprint") 
+        self._ref_sources["model"] = sources.get("model")
+        
+        self._update_button_states()
+        self._set_status(f"Part found: {mpn}", "success")
+
+    def _guess_reference(self, description: str, mpn: str, category: str = "") -> str:
+        """Guess KiCad reference designator from category/description/MPN."""
+        desc = description.lower()
+        mpn = mpn.lower()
+        cat = category.lower()
+        
+        # Priority 1: Category (Most reliable)
+        if "resistor" in cat: return "R"
+        if "capacitor" in cat: return "C"
+        if "inductor" in cat or "choke" in cat: return "L"
+        if "diode" in cat or "rectifier" in cat: return "D"
+        if "transistor" in cat or "fet" in cat or "mosfet" in cat or "igbt" in cat: return "Q"
+        if "switch" in cat or "button" in cat: return "SW"
+        if "fuse" in cat: return "F"
+        if "connector" in cat or "header" in cat or "terminal" in cat: return "J"
+        if "crystal" in cat or "oscillator" in cat or "resonator" in cat: return "Y"
+        if "relay" in cat: return "K"
+        if "transformer" in cat: return "T"
+        
+        # Priority 2: Description (Fallback)
+        if "resistor" in desc or "res " in desc: return "R"
+        if "capacitor" in desc or "cap " in desc: return "C"
+        if "inductor" in desc or "choke" in desc: return "L"
+        if "diode" in desc:
+            if "zener" in desc: return "D"
+            if "led" in desc: return "D"
+            return "D"
+        if "transistor" in desc or "fet" in desc or "mosfet" in desc: return "Q"
+        if "switch" in desc or "button" in desc: return "SW"
+        if "fuse" in desc: return "F"
+        if "connector" in desc or "header" in desc: return "J"
+        if "crystal" in desc or "oscillator" in desc: return "Y"
+        if "ferrite" in desc or "bead" in desc: return "FB"
+            
+        return "U" # Default to IC
+
+        # Formatting Info
+        self.part_info = part_info
+        
         def _format_info(info):
             # Styled HTML Table for better aesthetics
             html = """
@@ -559,15 +706,15 @@ class AddTab(QWidget):
         self._set_controls_enabled(False)
         self._set_status("Adding component...", "info")
         self._show_progress(True)
-        
         ref_srcs = self._get_reference_sources()
+        user_ref = self.ref_entry.text().strip() or "U"
+        
         self.worker = AddPartWorker(
             lcsc_number=self.current_lcsc,
             value_override=user_value,
             patch_confirmed=patch_confirmed,
-            ref_symbol=ref_srcs["symbol"],
-            ref_footprint=ref_srcs["footprint"],
-            ref_model=ref_srcs["model"]
+            ref_sources=ref_srcs,
+            reference=user_ref
         )
         self.worker.finished.connect(self._on_add_complete)
         self.worker.start()

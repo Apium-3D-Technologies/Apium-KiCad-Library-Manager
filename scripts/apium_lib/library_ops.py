@@ -163,6 +163,7 @@ def merge_symbol_into_library(
     description: str = None,
     package: str = None,
     part_nr: str = None,
+    reference: str = None,
 ) -> bool:
     """
     Merge a symbol from a downloaded file into the main library.
@@ -234,6 +235,15 @@ def merge_symbol_into_library(
     # Add Part-Nr. property if provided
     if part_nr:
         symbol_content = insert_property(symbol_content, "Part-Nr.", part_nr)
+
+    # Update Reference Designator if provided
+    if reference:
+        # Replace existing Reference property
+        symbol_content = re.sub(
+            r'\(property\s+"Reference"\s+"[^"]*"',
+            f'(property "Reference" "{reference}"',
+            symbol_content,
+        )
 
     if not target_lib.exists():
         initial_content = """(kicad_symbol_lib

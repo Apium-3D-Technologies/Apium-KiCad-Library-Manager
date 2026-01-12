@@ -23,7 +23,8 @@ def process_part(
     patch_confirmed: Optional[bool] = None,
     ref_symbol: str = None,
     ref_footprint: str = None,
-    ref_model: str = None
+    ref_model: str = None,
+    reference: str = None
 ) -> Tuple[bool, str]:
     """
     Process a single LCSC part number: download, extract, and merge into library.
@@ -189,7 +190,8 @@ def process_part(
             mpn=mpn,
             description=description,
             package=package,
-            part_nr=mpn # Part-Nr. mirrors MPN
+            part_nr=mpn, # Part-Nr. mirrors MPN
+            reference=reference
         ):
             symbol_ref = f"{SYMBOL_LIB_NAME}:{part_id}"
             logging.info(f"    -> {symbol_ref}")

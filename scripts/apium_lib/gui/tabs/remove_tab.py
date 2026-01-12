@@ -148,12 +148,13 @@ class RemoveTab(QWidget):
         for sym in results:
             lcsc_disp = sym.get("lcsc", "")
             if not lcsc_disp:
-                lcsc_disp = sym.get("properties", {}).get("LCSC", "")
+                lcsc_disp = sym.get("properties", {}).get("LCSC", "No LCSC")
             
-            display_text = f"{sym['name']} - [{lcsc_disp}] - "
+            # Use name as MPN equivalent here
+            mpn = sym['name']
             
             item = QListWidgetItem()
-            widget = SearchResultWidget(display_text, lcsc_disp, item, self.list_widget)
+            widget = SearchResultWidget(mpn, lcsc_disp, item, self.list_widget)
             item.setSizeHint(widget.sizeHint())
             
             self.list_widget.addItem(item)
