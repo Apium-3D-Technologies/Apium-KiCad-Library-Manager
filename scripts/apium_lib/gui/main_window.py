@@ -234,6 +234,19 @@ class ApiumLibraryManager(QMainWindow):
                 background: #a00000; /* Brighter Red on hover */
                 color: #ffffff;
             }
+            QGroupBox {
+                border: 1px solid #cccccc;
+                font-weight: bold;
+                border-radius: 4px;
+                margin-top: 10px;
+                padding-top: 10px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 3px;
+                color: #333333;
+            }
             """
             app.setStyleSheet(style)
 

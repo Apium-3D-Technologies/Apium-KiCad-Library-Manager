@@ -1,7 +1,7 @@
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QLabel, QDialogButtonBox, QSpacerItem, QSizePolicy,
-    QGroupBox, QGridLayout, QPushButton
+    QGroupBox, QGridLayout, QPushButton, QLineEdit
 )
 from PyQt5.QtCore import pyqtSignal
 
@@ -36,6 +36,50 @@ class ConfirmRemoveDialog(QDialog):
         
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+
+class ReferenceSelectionDialog(QDialog):
+    """Dialog to select specific reference parts for geometry sources."""
+    
+    def __init__(self, current_refs: dict, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Select Geometry Sources")
+        self.setMinimumWidth(400)
+        layout = QGridLayout(self)
+        
+        layout.addWidget(QLabel("Specify LCSC numbers to use as geometry sources."), 0, 0, 1, 2)
+        layout.addWidget(QLabel("Leave empty to use the Target component."), 1, 0, 1, 2)
+        
+        # Symbol
+        layout.addWidget(QLabel("Symbol Source:"), 2, 0)
+        self.edit_symbol = QLineEdit(current_refs.get("symbol") or "")
+        self.edit_symbol.setPlaceholderText("Default: Target")
+        layout.addWidget(self.edit_symbol, 2, 1)
+        
+        # Footprint
+        layout.addWidget(QLabel("Footprint Source:"), 3, 0)
+        self.edit_footprint = QLineEdit(current_refs.get("footprint") or "")
+        self.edit_footprint.setPlaceholderText("Default: Target")
+        layout.addWidget(self.edit_footprint, 3, 1)
+        
+        # 3D Model
+        layout.addWidget(QLabel("3D Model Source:"), 4, 0)
+        self.edit_model = QLineEdit(current_refs.get("model") or "")
+        self.edit_model.setPlaceholderText("Default: Target")
+        layout.addWidget(self.edit_model, 4, 1)
+        
+        # Buttons
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        layout.addWidget(buttons, 5, 0, 1, 2)
+        
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        
+    def get_references(self) -> dict:
+        return {
+            "symbol": self.edit_symbol.text().strip() or None,
+            "footprint": self.edit_footprint.text().strip() or None,
+            "model": self.edit_model.text().strip() or None
+        }
 
 
 class UnitKeypadDialog(QDialog):

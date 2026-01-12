@@ -17,10 +17,13 @@ from .library_ops import (
 from typing import Tuple, Optional
 
 def process_part(
-    lcsc_number: str, 
+    lcsc_number: str,
     temp_base: Path, 
     value_override: str = None, 
-    patch_confirmed: Optional[bool] = None
+    patch_confirmed: Optional[bool] = None,
+    ref_symbol: str = None,
+    ref_footprint: str = None,
+    ref_model: str = None
 ) -> Tuple[bool, str]:
     """
     Process a single LCSC part number: download, extract, and merge into library.
@@ -66,17 +69,57 @@ def process_part(
 
         # Step 2: Download component files with JLC2KiCad
         logging.info(f"  Downloading component files...")
-        # Only download if not already downloaded (or if resuming?)
-        # For simplicity, JLC2KiCad handles skipping if exists if configured, 
-        # but here we might want to ensure we have fresh files if not confirming
-        if not run_jlc2kicad(lcsc_number, temp_dir):
-            return False, "Download/Conversion failed"
+        
+        # Determine all unique parts we need to download
+        # Default source is lcsc_number (Target)
+        # If specific refs are provided, we need those too.
+        
+        parts_to_download = {lcsc_number}
+        if ref_symbol: parts_to_download.add(ref_symbol)
+        if ref_footprint: parts_to_download.add(ref_footprint)
+        if ref_model: parts_to_download.add(ref_model)
+        
+        # Download each required part into its own subfolder to avoid collisions
+        for part in parts_to_download:
+            logging.info(f"    Fetching data for {part}...")
+            # We use temp_base (which is 'temp') and append part number -> 'temp/C1234'
+            # Wait, the 'temp_dir' passed in is already 'temp/C1234'. we should use temp_base as parent?
+            # Actually process_part receives 'temp_base' which IS 'temp/C1234' in the current logic?
+            # Let's check the caller: AddPartWorker sets temp_dir = Path(os.getenv("TEMP")) / "apium_kicad_import"
+            
+            # The previous logic was: temp_dir = temp_base / lcsc_number.
+            # So temp_base passed to process_part is actually the ROOT temp dir?
+            # Let's check line 43: temp_dir = temp_base / lcsc_number
+            # Yes. So we can create sibling folders for references.
+            
+            part_dir = temp_base / part
+            part_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Optimization: Check if already downloaded? JLC2KiCad handles some, but let's be safe.
+            if not run_jlc2kicad(part, part_dir):
+                if part == lcsc_number and not (ref_symbol and ref_footprint and ref_model):
+                     # Only fatal if we NEED this part (i.e. it's the target and we aren't overriding everything)
+                     # Actually we always need target for metadata, but JLC2KiCad fail implies specific geometry fail usually.
+                     # If we use references for everything, we might survive target geometry fail?
+                     logging.warning(f"Failed to download {part}. Hopefully we don't need its geometry.")
+                elif part != lcsc_number:
+                     return False, f"Failed to download reference part {part}"
+
+        # Define source directories based on inputs
+        # If ref is None, we use the target (lcsc_number)
+        sym_source_dir = temp_base / (ref_symbol if ref_symbol else lcsc_number)
+        fp_source_dir = temp_base / (ref_footprint if ref_footprint else lcsc_number)
+        model_source_dir = temp_base / (ref_model if ref_model else (ref_footprint if ref_footprint else lcsc_number))
+        
+        # We need a primary 'working' directory for the logic below that expects 'temp_dir'.
+        # We'll stick to 'temp_dir' (Target) as the main context, but pull extracting files from source dirs.
+        temp_dir = temp_base / lcsc_number
 
         # Step 2.5: Check for footprint issues (empty pads)
-        footprint_source = temp_dir / "temp_footprint"
+        footprint_source = fp_source_dir / "temp_footprint"
         if not footprint_source.exists():
-            footprint_source = temp_dir / "temp_footprint.pretty"
-            
+             footprint_source = fp_source_dir / "temp_footprint.pretty"
+        
         if footprint_source.exists():
             needs_patch = check_footprint_pads(footprint_source)
             if needs_patch:
@@ -93,16 +136,21 @@ def process_part(
         logging.info(f"  Part ID: {part_id}")
 
         # Extract component value from generated symbol
-        symbol_file = temp_dir / "symbol" / "temp_symbol.kicad_sym"
+        # Use sym_source_dir for symbol extraction
+        symbol_file = sym_source_dir / "symbol" / "temp_symbol.kicad_sym"
         if not symbol_file.exists():
-            symbol_file = temp_dir / "temp_symbol.kicad_sym"
+            symbol_file = sym_source_dir / "temp_symbol.kicad_sym"
         
         if not symbol_file.exists():
-             return False, "Symbol file not found after download"
+             return False, f"Symbol file not found in {sym_source_dir}"
 
         if value_override:
              component_value = value_override
              logging.info(f"  Value: {component_value} (User Override)")
+        elif ref_symbol and ref_symbol != lcsc_number:
+             # If using a reference symbol, ignore its value
+             component_value = mpn
+             logging.info(f"  Value: {component_value} (from MPN, ignoring Reference Symbol)")
         else:
              # Fallback logic if no override provided
              extracted_val = extract_value_from_symbol(symbol_file)
@@ -140,7 +188,8 @@ def process_part(
             manufacturer=manufacturer,
             mpn=mpn,
             description=description,
-            package=package
+            package=package,
+            part_nr=mpn # Part-Nr. mirrors MPN
         ):
             symbol_ref = f"{SYMBOL_LIB_NAME}:{part_id}"
             logging.info(f"    -> {symbol_ref}")
@@ -150,11 +199,11 @@ def process_part(
 
         # Step 5: Copy 3D model
         logging.info(f"  Copying 3D model...")
-        model_source = temp_dir / "temp_footprint" / "packages3d"
+        model_source = model_source_dir / "temp_footprint" / "packages3d"
         if not model_source.exists():
-            model_source = temp_dir / "temp_footprint.pretty" / "packages3d"
+            model_source = model_source_dir / "temp_footprint.pretty" / "packages3d"
         if not model_source.exists():
-            model_source = temp_dir / "temp_footprint.pretty" / "3dmodels"
+            model_source = model_source_dir / "temp_footprint.pretty" / "3dmodels"
         if copy_3d_model(model_source, MODELS_DIR, part_id):
             logging.info(f"    -> {part_id}.step")
 

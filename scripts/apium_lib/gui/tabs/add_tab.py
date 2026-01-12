@@ -7,12 +7,13 @@ from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QProgressBar, QMessageBox, 
-    QScrollArea, QFrame, QGroupBox
+    QScrollArea, QFrame, QGroupBox, QGridLayout
 )
 
 from ...config import SYMBOLS_PATH
 from ...library_ops import parse_symbols_from_library
 from ..utils import ClickableLabel
+from ..dialogs import ReferenceSelectionDialog, UnitKeypadDialog
 from ..workers import SearchWorker, AddPartWorker
 from ...utils import extract_lcsc_number
 from PyQt5.QtCore import pyqtSignal
@@ -33,6 +34,13 @@ class AddTab(QWidget):
         self.active_field: Optional[str] = None
         self.worker = None
         self._edit_requested = False
+        
+        # Reference sources state
+        self._ref_sources = {
+            "symbol": None,
+            "footprint": None,
+            "model": None
+        }
 
         self._create_layout()
         self._setup_connections()
@@ -64,7 +72,7 @@ class AddTab(QWidget):
 
         # Mfr. Part No.
         mfr_layout = QHBoxLayout()
-        mfr_label = QLabel("Mfr. Part No.:")
+        mfr_label = QLabel("MPN / Part-Nr:")
         mfr_label.setStyleSheet("font-weight: bold;")
         mfr_label.setFixedWidth(120)
         self.mfr_entry = QLineEdit()
@@ -90,10 +98,11 @@ class AddTab(QWidget):
         link_layout.addWidget(self.link_clear_btn)
         layout.addLayout(link_layout)
 
-        # Separator
+        # Separator (Styled for visibility in Dark Mode)
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setFrameShadow(QFrame.Sunken)
+        line.setStyleSheet("background-color: #808080;") # Ensure visibility
         layout.addWidget(line)
 
         # Value Field
@@ -104,11 +113,20 @@ class AddTab(QWidget):
         self.value_entry = QLineEdit()
         self.value_entry.setPlaceholderText("Component Value (default: MPN)")
         self.value_entry.setEnabled(False)
+        
+        # Add Unit Button
+        self.add_unit_btn = QPushButton("Add Unit")
+        self.add_unit_btn.setFixedWidth(80)
+        self.add_unit_btn.setEnabled(False)
+        self.add_unit_btn.clicked.connect(self._show_unit_dialog)
+        
         self.value_clear_btn = QPushButton("x")
         self.value_clear_btn.setFixedWidth(30)
         self.value_clear_btn.setEnabled(False)
+        
         value_layout.addWidget(value_label)
         value_layout.addWidget(self.value_entry)
+        value_layout.addWidget(self.add_unit_btn)
         value_layout.addWidget(self.value_clear_btn)
         layout.addLayout(value_layout)
 
@@ -141,6 +159,22 @@ class AddTab(QWidget):
         self.info_scroll.setWidget(self.info_label)
         self.info_scroll.setFrameShape(QScrollArea.NoFrame)
         info_layout.addWidget(self.info_scroll)
+        
+        # Reference Part Section (Advanced)
+        self.ref_group = QGroupBox("Advanced: Use Geometry from Reference Parts")
+        self.ref_group.setCheckable(True)
+        self.ref_group.setChecked(False)
+        ref_layout = QVBoxLayout(self.ref_group)
+        
+        self.btn_select_refs = QPushButton("Select Geometries")
+        self.btn_select_refs.clicked.connect(self._show_ref_dialog)
+        ref_layout.addWidget(self.btn_select_refs)
+        
+        self.lbl_ref_status = QLabel("Using Target (Default)")
+        self.lbl_ref_status.setStyleSheet("color: #808080; font-style: italic;")
+        ref_layout.addWidget(self.lbl_ref_status)
+        
+        layout.addWidget(self.ref_group)
         
         layout.addWidget(self.info_group)
 
@@ -526,10 +560,14 @@ class AddTab(QWidget):
         self._set_status("Adding component...", "info")
         self._show_progress(True)
         
+        ref_srcs = self._get_reference_sources()
         self.worker = AddPartWorker(
             lcsc_number=self.current_lcsc,
             value_override=user_value,
-            patch_confirmed=patch_confirmed
+            patch_confirmed=patch_confirmed,
+            ref_symbol=ref_srcs["symbol"],
+            ref_footprint=ref_srcs["footprint"],
+            ref_model=ref_srcs["model"]
         )
         self.worker.finished.connect(self._on_add_complete)
         self.worker.start()
@@ -583,5 +621,65 @@ class AddTab(QWidget):
             self._set_status("Add cancelled by user.", "info")
             self._set_controls_enabled(True)
             self._update_button_states()
+
+    def _show_ref_dialog(self):
+        dialog = ReferenceSelectionDialog(self._ref_sources, self)
+        if dialog.exec_():
+            self._ref_sources = dialog.get_references()
+            self._update_ref_status()
+
+    def _update_ref_status(self):
+        active = []
+        if self._ref_sources["symbol"]: active.append("Sym")
+        if self._ref_sources["footprint"]: active.append("FP")
+        if self._ref_sources["model"]: active.append("3D")
+        
+        if active:
+            self.lbl_ref_status.setText(f"Active References: {', '.join(active)}")
+            self.lbl_ref_status.setStyleSheet("color: #d9534f; font-weight: bold;") # Red/Orange
+        else:
+            self.lbl_ref_status.setText("Using Target (Default)")
+            self.lbl_ref_status.setStyleSheet("color: #808080; font-style: italic;")
+
+    def _get_reference_sources(self) -> dict:
+        if self.ref_group.isChecked():
+            return self._ref_sources
+        return {"symbol": None, "footprint": None, "model": None}
+
+    def _show_unit_dialog(self):
+        """Show dialog to append unit to value."""
+        dialog = UnitKeypadDialog(self)
+        dialog.unit_selected.connect(lambda unit: self.value_entry.setText(self.value_entry.text() + unit))
+        dialog.exec_()
+
+    def _update_button_states(self):
+        """Enable/disable buttons based on input state."""
+        has_lcsc = bool(self.current_lcsc)
+        self.add_btn.setEnabled(has_lcsc)
+        self.add_edit_btn.setEnabled(has_lcsc)
+        
+    def _set_controls_enabled(self, enabled: bool):
+        self.jlcpcb_entry.setEnabled(enabled)
+        self.jlcpcb_clear_btn.setEnabled(enabled)
+        self.search_btn.setEnabled(enabled)
+        
+        if not enabled:
+            self.value_entry.setEnabled(False)
+            self.value_clear_btn.setEnabled(False)
+            self.add_unit_btn.setEnabled(False)
+            self.mfr_entry.setEnabled(False)
+            self.mfr_clear_btn.setEnabled(False)
+            self.link_entry.setEnabled(False)
+            self.ref_group.setEnabled(False)
+        else:
+            # If done, enabling depends on if we have a part
+            has_part = bool(self.current_lcsc)
+            self.value_entry.setEnabled(has_part)
+            self.value_clear_btn.setEnabled(has_part)
+            self.add_unit_btn.setEnabled(has_part)
+            self.mfr_entry.setEnabled(has_part)
+            self.mfr_clear_btn.setEnabled(has_part)
+            self.link_entry.setEnabled(has_part)
+            self.ref_group.setEnabled(has_part)
 
 
