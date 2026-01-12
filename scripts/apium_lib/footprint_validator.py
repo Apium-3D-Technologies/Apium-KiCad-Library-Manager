@@ -28,23 +28,27 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         resp_uuid = requests.get(url_uuid, timeout=5)
         
         if resp_uuid.status_code != 200:
-            logging.warning(f"Validation: Failed to fetch UUID for {lcsc_number} (Status {resp_uuid.status_code})")
+            result["valid"] = False
+            result["warning"] = f"Failed to fetch UUID (Status {resp_uuid.status_code})"
             return result
             
         data_uuid = resp_uuid.json()
         if not data_uuid.get("success"):
-            logging.warning(f"Validation: EasyEDA API returned success=False for {lcsc_number}")
+            result["valid"] = False
+            result["warning"] = "EasyEDA API returned error (Part not found?)"
             return result
             
         # The result is a list. Usually the last item is the footprint?
         # JLC2KiCadLib uses: footprint_component_uuid = data["result"][-1]["component_uuid"]
         if not data_uuid.get("result"):
-            logging.warning(f"Validation: No result data for {lcsc_number}")
+            result["valid"] = False
+            result["warning"] = "No EasyEDA Footprint/Symbol found."
             return result
             
         footprint_uuid = data_uuid["result"][-1].get("component_uuid")
         if not footprint_uuid:
-            logging.warning(f"Validation: No component_uuid found for {lcsc_number}")
+            result["valid"] = False
+            result["warning"] = "No Footprint UUID found."
             return result
             
         # Step 2: Get Footprint Data
@@ -104,6 +108,9 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         if empty_pads > 0:
             result["valid"] = False
             result["warning"] = f"Warning: {empty_pads} of {total_pads} pads have no name! Auto-patching will be attempted."
+        elif total_pads == 0:
+             result["valid"] = False
+             result["warning"] = "Footprint has 0 pads (empty footprint?)"
             
     except Exception as e:
         logging.error(f"Validation error for {lcsc_number}: {e}")
