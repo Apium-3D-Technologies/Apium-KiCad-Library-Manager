@@ -17,9 +17,11 @@ from ...library_ops import (
     parse_symbols_from_library, 
     update_symbol_properties,
     get_3d_model_transform,
-    update_3d_model_transform
+    update_3d_model_transform,
+    update_symbol_pins
 )
 from ...lcsc_api import fetch_part_info
+from ..mapping_dialog import PadMappingDialog
 
 class EditTab(QWidget):
     """
@@ -101,9 +103,17 @@ class EditTab(QWidget):
         mfr_layout.addWidget(self.fetch_mfr_btn, stretch=1)
         
         # Layout Order
-        self.form_layout.addRow("MPN:", self.edit_mpn)
+        self.form_layout.addRow("MPN / Part-Nr:", self.edit_mpn)
         self.form_layout.addRow("Value:", value_layout) # Updated row
-        self.form_layout.addRow("Footprint:", self.edit_footprint)
+        
+        # Footprint Row with Remap
+        fp_layout = QHBoxLayout()
+        fp_layout.addWidget(self.edit_footprint, stretch=4)
+        self.remap_btn = QPushButton("Remap Pads")
+        self.remap_btn.setToolTip("Visually map Symbol Pins to Footprint Pads")
+        fp_layout.addWidget(self.remap_btn, stretch=1)
+        self.form_layout.addRow("Footprint:", fp_layout)
+        
         self.form_layout.addRow("Package:", self.edit_package)
         self.form_layout.addRow("Datasheet:", self.edit_datasheet)
         self.form_layout.addRow("Manufacturer:", mfr_layout)
@@ -167,7 +177,8 @@ class EditTab(QWidget):
                 spins.append(s)
                 
                 if i < 2: # Add flexible spacer between groups
-                   container_layout.addSpacing(20)
+                   # container_layout.addSpacing(20) 
+                   pass
                    
             return container_layout, spins
             
@@ -226,6 +237,7 @@ class EditTab(QWidget):
         self.btn_to_inch.clicked.connect(lambda: self._convert_units(1/25.4))
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
+        self.remap_btn.clicked.connect(self._show_remapping_dialog)
         self.search_clear_btn.clicked.connect(self.search_field.clear)
 
     def _setup_search_connections(self):
@@ -425,9 +437,10 @@ class EditTab(QWidget):
         
         new_props = {
             "MPN": self.edit_mpn.text().strip(),
+            "Part-Nr.": self.edit_mpn.text().strip(), # Mirrored from MPN
             "Value": self.edit_value.text().strip(),
             "Footprint": self.edit_footprint.text().strip(),
-            "Package": self.edit_package.text().strip(),
+            "Package": self.edit_package.text().strip(), # NEW
             "Datasheet": self.edit_datasheet.text().strip(),
             "Manufacturer": self.edit_mfr.text().strip(),
             "Description": self.edit_desc.toPlainText().strip(), # Changed to toPlainText
@@ -462,3 +475,64 @@ class EditTab(QWidget):
         # Refresh item data (basic refresh)
         syma_data.setdefault("properties", {}).update(new_props)
         item.setData(Qt.UserRole, syma_data)
+
+    def _show_remapping_dialog(self):
+        item = self.list_widget.currentItem()
+        if not item:
+            return
+            
+        sym_data = item.data(Qt.UserRole)
+        footprint_name = self.edit_footprint.text().strip()
+        
+        # Resolve footprint path
+        # Assuming footprint_name is like "Library:Footprint" or just "Footprint"
+        # Since we use a single lib "Apium-Library", we check there.
+        # But config defines FOOTPRINTS_PATH.
+        
+        if ":" in footprint_name:
+            footprint_name = footprint_name.split(":")[1]
+            
+        # We need the full path to .kicad_mod
+        from ...config import FOOTPRINTS_PATH
+        fp_path = FOOTPRINTS_PATH / f"{footprint_name}.kicad_mod"
+        
+        if not fp_path.exists():
+            QMessageBox.warning(self, "Error", f"Footprint file not found:\n{fp_path}")
+            return
+            
+        # Pass symbol body directly to dialog, which now has its own parser
+        body = sym_data["body"]
+        dlg = PadMappingDialog(body, str(fp_path), self)
+        
+        if dlg.exec_():
+            pin_map, name_map = dlg.get_mapping_results()
+            
+            # 1. Pin Map Changes (Pad updates)
+            # mapping is {pin_num: new_pad_num}
+            pad_changes = {p: m for p, m in pin_map.items() if m and m != p}
+            
+            # 2. Name Map Changes
+            # name_map is {pin_num: new_name}
+            # We only have entries that were ostensibly edited, but check against original?
+            # The dialog puts them in name_map only if edited.
+            # But let's verify actually changed from default if possible?
+            # Dialog logic: _on_cell_changed adds to name_mapping.
+            # So name_map contains all touched name cells.
+            
+            name_changes = name_map # Trust the dialog
+            
+            if pad_changes or name_changes:
+                if update_symbol_pins(SYMBOLS_PATH, sym_data["name"], pad_changes, name_changes):
+                    msg = []
+                    if pad_changes: msg.append(f"{len(pad_changes)} pin(s) remapped")
+                    if name_changes: msg.append(f"{len(name_changes)} pin(s) renamed")
+                    
+                    self.status_label.setText(" & ".join(msg) + ".")
+                    
+                    # Refresh
+                    self.list_widget.setCurrentItem(item) 
+                    self.search_components()
+                else:
+                    QMessageBox.critical(self, "Error", "Failed to update symbol pins.")
+            else:
+                 self.status_label.setText("No changes made.")

@@ -162,6 +162,7 @@ def merge_symbol_into_library(
     mpn: str = None,
     description: str = None,
     package: str = None,
+    part_nr: str = None,
 ) -> bool:
     """
     Merge a symbol from a downloaded file into the main library.
@@ -229,6 +230,10 @@ def merge_symbol_into_library(
     # Add Package property if provided
     if package:
         symbol_content = insert_property(symbol_content, "Package", package)
+
+    # Add Part-Nr. property if provided
+    if part_nr:
+        symbol_content = insert_property(symbol_content, "Part-Nr.", part_nr)
 
     if not target_lib.exists():
         initial_content = """(kicad_symbol_lib
@@ -604,4 +609,134 @@ def update_3d_model_transform(footprint_name: str, transform: Dict[str, float]) 
         
     new_content = content[:start_idx] + model_block + content[end_idx:]
     fp_file.write_text(new_content, encoding="utf-8")
+    return True
+
+def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, str], name_mapping: Dict[str, str] = None) -> bool:
+    """
+    Update symbol pin numbers and/or names.
+    pin_mapping: {old_number: new_number}
+    name_mapping: {old_number: new_name}  (Key is PIN NUMBER (old), Value is NEW NAME)
+    """
+    if not lib_path.exists():
+        return False
+        
+    content = lib_path.read_text(encoding="utf-8")
+    
+    # 1. Find the main symbol block
+    symbol_start_pattern = f'(symbol "{symbol_name}"'
+    start_idx = content.find(symbol_start_pattern)
+    if start_idx == -1:
+        logging.error(f"Symbol '{symbol_name}' not found.")
+        return False
+        
+    # Extract just the symbol block to parse
+    parens = 0
+    end_idx = -1
+    for i in range(start_idx, len(content)):
+        if content[i] == '(': parens += 1
+        elif content[i] == ')':
+            parens -= 1
+            if parens == 0:
+                end_idx = i + 1
+                break
+                
+    if end_idx == -1: return False
+    
+    symbol_block = content[start_idx:end_idx]
+    
+    # We need to process "pin" blocks individually to ensure we target the correct one.
+    # A pin block looks like: (pin TYPE SHAPE (at ...) ... (name "NAME" ...) (number "NUM" ...))
+    # We will split the symbol block into tokens or just iterate finding (pin 
+    
+    # Strategy: 
+    # 1. Find all `(pin ` start indices.
+    # 2. For each, find its matching closing paren to isolate block.
+    # 3. Inside block, extract current specific `(number "X")`.
+    # 4. If X is in mappings, Perform replacements IN THAT BLOCK.
+    # 5. Reconstruct symbol block.
+    
+    # To do this safely without destroying text structure (comments, whitespace):
+    # We'll use a string replacement list approach.
+    
+    replacements = [] # List of (start, end, new_text) relative to symbol_block
+    
+    # Find regex matches for pin starts
+    pin_starts = [m.start() for m in re.finditer(r'\(pin\s+', symbol_block)]
+    
+    for p_start in pin_starts:
+        # Find block end
+        p_parens = 0
+        p_end = -1
+        for i in range(p_start, len(symbol_block)):
+            if symbol_block[i] == '(': p_parens += 1
+            elif symbol_block[i] == ')':
+                p_parens -= 1
+                if p_parens == 0:
+                    p_end = i + 1
+                    break
+        if p_end == -1: continue
+        
+        pin_chunk = symbol_block[p_start:p_end]
+        
+        # Extract Number
+        num_match = re.search(r'\(number\s+"([^"]+)"', pin_chunk)
+        if not num_match: continue
+        
+        current_num = num_match.group(1)
+        
+        # Modifications needed?
+        new_chunk = pin_chunk
+        modified = False
+        
+        # 1. Update Number
+        if current_num in pin_mapping:
+            new_num = pin_mapping[current_num]
+            if new_num != current_num:
+                # Replace ONLY the number field in this chunk
+                # Be careful not to replace other things.
+                # Regex replace just the number property
+                new_chunk = re.sub(
+                    r'(\(number\s+")' + re.escape(current_num) + r'(")', 
+                    r'\g<1>' + new_num + r'\g<2>', 
+                    new_chunk, 
+                    count=1
+                )
+                modified = True
+        
+        # 2. Update Name
+        if name_mapping and current_num in name_mapping:
+            new_name = name_mapping[current_num]
+            # Find current name
+            name_match = re.search(r'\(name\s+"([^"]+)"', pin_chunk)
+            if name_match:
+                current_name = name_match.group(1)
+                # print(f"Renaming pin {current_num}: {current_name} -> {new_name}")
+                if current_name != new_name:
+                    new_chunk = re.sub(
+                        r'(\(name\s+")' + re.escape(current_name) + r'(")', 
+                        r'\g<1>' + new_name + r'\g<2>', 
+                        new_chunk, 
+                        count=1
+                    )
+                    modified = True
+        
+        if modified:
+            replacements.append((p_start, p_end, new_chunk))
+            
+    # Apply replacements from back to front to preserve indices
+    replacements.sort(key=lambda x: x[0], reverse=True)
+    
+    new_symbol_block = symbol_block
+    for start, end, new_text in replacements:
+        new_symbol_block = new_symbol_block[:start] + new_text + new_symbol_block[end:]
+        
+    if new_symbol_block != symbol_block:
+        try:
+             shutil.copy(str(lib_path), str(lib_path) + ".bak")
+        except: pass
+        
+        new_content = content[:start_idx] + new_symbol_block + content[end_idx:]
+        lib_path.write_text(new_content, encoding="utf-8")
+        return True
+        
     return True
