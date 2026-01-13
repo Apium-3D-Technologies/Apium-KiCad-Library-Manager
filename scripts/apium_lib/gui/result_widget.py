@@ -40,9 +40,9 @@ class CopiedTooltip(QLabel):
 class SearchResultWidget(QWidget):
     """
     Custom widget for search results to support clickable LCSC links.
-    Format: MPN - [LCSC] - Open JLC Parts
+    Format: ! MPN - [LCSC] - Open JLC Parts
     """
-    def __init__(self, mpn: str, lcsc: str, item: QListWidgetItem, list_widget: QListWidget):
+    def __init__(self, mpn: str, lcsc: str, item: QListWidgetItem, list_widget: QListWidget, is_duplicate: bool = False):
         super().__init__()
         self.lcsc = lcsc
         self.item = item
@@ -55,6 +55,14 @@ class SearchResultWidget(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(5, 2, 5, 2)
         layout.setSpacing(0)
+        
+        # 0. Duplicate Alert (!)
+        if is_duplicate:
+            self.lbl_alert = QLabel("! ")
+            # Bold Orange, slightly larger font
+            self.lbl_alert.setStyleSheet("color: #FFA500; font-weight: bold; font-size: 14pt; background-color: transparent;")
+            self.lbl_alert.setTextInteractionFlags(Qt.NoTextInteraction)
+            layout.addWidget(self.lbl_alert)
         
         # 1. MPN + Opening Bracket
         self.lbl_pre = QLabel(f"{mpn} - [")
@@ -92,6 +100,11 @@ class SearchResultWidget(QWidget):
         self.lbl_pre.mousePressEvent = self._on_row_click
         self.lbl_mid.mousePressEvent = self._on_row_click
         self.mousePressEvent = self._on_row_click
+
+        self.mousePressEvent = self._on_row_click
+        
+        if hasattr(self, 'lbl_alert'):
+             self.lbl_alert.mousePressEvent = self._on_row_click
 
     def _on_lcsc_click(self, event):
         """Copy LCSC to clipboard."""
