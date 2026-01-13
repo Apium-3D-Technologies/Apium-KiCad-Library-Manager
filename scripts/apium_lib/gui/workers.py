@@ -33,12 +33,26 @@ class SearchWorker(QThread):
     def run(self):
         try:
             logging.info(f"Searching for part: {self.lcsc}")
-            part_info = fetch_part_info(self.lcsc)
+            
+            target_lcsc = self.lcsc
+            
+            # Check if it looks like an LCSC number (Cxxxxx)
+            # If not, try to search by keyword first
+            if not (self.lcsc.upper().startswith("C") and self.lcsc[1:].isdigit()):
+                from ..lcsc_api import search_lcsc_by_keyword
+                found_lcsc = search_lcsc_by_keyword(self.lcsc)
+                if found_lcsc:
+                    logging.info(f"  Resolved keyword '{self.lcsc}' to LCSC: {found_lcsc}")
+                    target_lcsc = found_lcsc
+                else:
+                    raise Exception(f"Could not find any part matching '{self.lcsc}'")
+
+            part_info = fetch_part_info(target_lcsc)
             
             # Validate footprint
-            validation_result = validate_footprint(self.lcsc)
+            validation_result = validate_footprint(target_lcsc)
             
-            self.finished.emit(self.lcsc, part_info, validation_result)
+            self.finished.emit(target_lcsc, part_info, validation_result)
         except Exception as e:
             logging.error(f"Search failed: {e}")
             self.error.emit(str(e))

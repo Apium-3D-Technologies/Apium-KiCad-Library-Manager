@@ -413,11 +413,8 @@ class AddTab(QWidget):
             
         lcsc = extract_lcsc_number(input_value)
         if not lcsc:
-            if self.active_field == "mfr":
-                self._set_status("Please use JLCPCB Part No. or Link", "error")
-                return
-            self._set_status("Invalid input format", "error")
-            return
+             # Assume it's a keyword/MPN search if it's not a direct LCSC or URL
+             lcsc = input_value.strip()
             
         self._set_controls_enabled(False)
         self._set_status("Searching...")

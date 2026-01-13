@@ -47,6 +47,48 @@ def fetch_jlcpcb_status(lcsc_number: str) -> str:
         
     return "Unknown"
 
+def search_lcsc_by_keyword(keyword: str) -> Optional[str]:
+    """
+    Search for a component by keyword (MPN) on JLCPCB and return the best matching LCSC number.
+    Returns None if not found.
+    """
+    url = "https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList"
+    payload = {
+        "currentPage": 1,
+        "pageSize": 5,
+        "keyword": keyword,
+        "searchSource": "search"
+    }
+    
+    try:
+        data_bytes = json.dumps(payload).encode('utf-8')
+        req = urllib.request.Request(
+            url,
+            data=data_bytes,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Content-Type": "application/json"
+            },
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            data = json.loads(response.read().decode())
+            if data.get("code") == 200 and data.get("data") and data["data"].get("componentPageInfo"):
+                list_data = data["data"]["componentPageInfo"]["list"]
+                if list_data:
+                    # Try to find exact match on MPN first
+                    for item in list_data:
+                        if item.get("componentModelEn", "").strip().upper() == keyword.strip().upper():
+                             return item.get("componentCode")
+                    
+                    # Otherwise return the first result
+                    return list_data[0].get("componentCode")
+                    
+    except Exception as e:
+        logging.warning(f"  Warning: Keyword search failed: {e}")
+        
+    return None
+
 def fetch_part_info(lcsc_number: str) -> Dict:
     """
     Fetch part information from LCSC API and JLCPCB API.
