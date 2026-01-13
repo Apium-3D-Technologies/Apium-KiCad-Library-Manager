@@ -120,13 +120,24 @@ class UpdateGeometryWorker(QThread):
         logging.getLogger().addHandler(handler)
 
         try:
+            # Resolving Reference LCSC if it's a keyword
+            real_ref_lcsc = self.ref_lcsc
+            if not (real_ref_lcsc.upper().startswith("C") and real_ref_lcsc[1:].isdigit()):
+                from ..lcsc_api import search_lcsc_by_keyword
+                found = search_lcsc_by_keyword(real_ref_lcsc)
+                if found:
+                    self.log_message.emit(f"Resolved '{self.ref_lcsc}' to {found}")
+                    real_ref_lcsc = found
+                else:
+                    raise Exception(f"Could not find reference part for '{self.ref_lcsc}'")
+
             # Import here to avoid circular dependencies if any
             from ..part_processor import update_part_geometry
             
             success, message = update_part_geometry(
                 target_id=self.target_id,
                 target_lcsc=self.target_lcsc,
-                ref_lcsc=self.ref_lcsc,
+                ref_lcsc=real_ref_lcsc,
                 update_type=self.update_type,
                 temp_dir=self.temp_dir,
                 current_properties=self.current_properties

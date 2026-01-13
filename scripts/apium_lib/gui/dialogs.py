@@ -1,9 +1,11 @@
 
 from PyQt5.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QDialogButtonBox, QSpacerItem, QSizePolicy,
-    QGroupBox, QGridLayout, QPushButton, QLineEdit
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDialogButtonBox, QSpacerItem, QSizePolicy,
+    QGroupBox, QGridLayout, QPushButton, QLineEdit, QProgressBar
 )
-from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtCore import pyqtSignal, Qt, QSize
+from .workers import SearchWorker
+from ..utils import extract_lcsc_number
 
 class ConfirmRemoveDialog(QDialog):
     """Dialog to confirm removal of a component."""
@@ -135,3 +137,172 @@ class UnitKeypadDialog(QDialog):
     def _on_btn_clicked(self, unit):
         self.unit_selected.emit(unit)
         self.accept()
+
+
+class GeometryReferenceDialog(QDialog):
+    """
+    Dialog to search and select a reference part for geometry updates.
+    Allows searching by LCSC, JLC Link, or MPN.
+    """
+    
+    def __init__(self, update_type: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Select Reference for {update_type.title()}")
+        self.resize(520, 500) # Give enough initial height to avoid geometry warnings
+        self.setMinimumWidth(500)
+        self.update_type = update_type # symbol, footprint, model
+        self.resolved_lcsc = None
+        self.worker = None
+
+        self._create_layout()
+        
+    def _create_layout(self):
+        layout = QVBoxLayout(self)
+        
+        # Instructions
+        layout.addWidget(QLabel(f"Search for a part to use as the <b>{self.update_type}</b> source."))
+        
+        # Search Inputs Group
+        search_group = QGroupBox("Search Reference Part")
+        grid = QGridLayout(search_group)
+        
+        # LCSC
+        grid.addWidget(QLabel("LCSC Number:"), 0, 0)
+        self.edit_lcsc = QLineEdit()
+        self.edit_lcsc.setPlaceholderText("Cxxxxx")
+        grid.addWidget(self.edit_lcsc, 0, 1)
+        
+        # MPN
+        grid.addWidget(QLabel("MPN / Keyword:"), 1, 0)
+        self.edit_mpn = QLineEdit()
+        self.edit_mpn.setPlaceholderText("e.g. TXS0104EDR")
+        grid.addWidget(self.edit_mpn, 1, 1)
+
+        # Link
+        grid.addWidget(QLabel("JLC Parts Link:"), 2, 0)
+        self.edit_link = QLineEdit()
+        self.edit_link.setPlaceholderText("https://jlcpcb.com/partdetail/...")
+        grid.addWidget(self.edit_link, 2, 1)
+        
+        # Search Button (Spans columns)
+        self.btn_search = QPushButton("Search")
+        self.btn_search.clicked.connect(self._on_search)
+        grid.addWidget(self.btn_search, 3, 0, 1, 2)
+        
+        layout.addWidget(search_group)
+        
+        # Results / Info Area
+        self.info_group = QGroupBox("Found Part Details")
+        info_layout = QVBoxLayout(self.info_group)
+        self.lbl_info = QLabel("No part selected.")
+        self.lbl_info.setWordWrap(True)
+        info_layout.addWidget(self.lbl_info)
+        layout.addWidget(self.info_group)
+        self.info_group.setEnabled(False) # distinct disabled state until found
+        
+        # Status / Progress
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0) # Indeterminate
+        self.progress.hide()
+        layout.addWidget(self.progress)
+        
+        self.lbl_status = QLabel("")
+        layout.addWidget(self.lbl_status)
+        
+        # Standard Buttons
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(False) # Disabled until valid selection
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        
+        # Auto-clear others logic
+        self.edit_lcsc.textEdited.connect(lambda: self._clear_others(self.edit_lcsc))
+        self.edit_link.textEdited.connect(lambda: self._clear_others(self.edit_link))
+        self.edit_mpn.textEdited.connect(lambda: self._clear_others(self.edit_mpn))
+        
+        # Return key triggers search
+        self.edit_lcsc.returnPressed.connect(self._on_search)
+        self.edit_link.returnPressed.connect(self._on_search)
+        self.edit_mpn.returnPressed.connect(self._on_search)
+
+    def _clear_others(self, changed_widget):
+        """Clear other inputs when one is edited to avoid ambiguity."""
+        inputs = [self.edit_lcsc, self.edit_link, self.edit_mpn]
+        for inp in inputs:
+            if inp is not changed_widget:
+                inp.blockSignals(True)
+                inp.clear()
+                inp.blockSignals(False)
+
+    def _get_search_input(self):
+        val = self.edit_lcsc.text().strip()
+        if val: return val
+        
+        val = self.edit_link.text().strip()
+        if val: return val
+        
+        val = self.edit_mpn.text().strip()
+        if val: return val
+        
+        return None
+
+    def _on_search(self):
+        raw_input = self._get_search_input()
+        if not raw_input:
+            self.lbl_status.setText("<span style='color:red'>Please enter a search term.</span>")
+            return
+            
+        # Determine LCSC for worker (if already C-number or URL)
+        query = raw_input
+        if "http" in raw_input or "jlcpcb.com" in raw_input:
+             extracted = extract_lcsc_number(raw_input)
+             if extracted: query = extracted
+        
+        self.lbl_status.setText("Searching...")
+        self.progress.show()
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+        self.lbl_info.setText("Searching...")
+        self.info_group.setEnabled(False)
+        self.btn_search.setEnabled(False)
+        
+        self.worker = SearchWorker(query)
+        self.worker.finished.connect(self._on_search_complete)
+        self.worker.error.connect(self._on_search_error)
+        self.worker.start()
+        
+    def _on_search_complete(self, lcsc, part_info, validation):
+        self.progress.hide()
+        self.btn_search.setEnabled(True)
+        
+        if not lcsc or not part_info or not part_info.get("mpn"):
+             self.lbl_status.setText("<span style='color:red'>Part not found.</span>")
+             self.lbl_info.setText("No part found.")
+             return
+
+        self.resolved_lcsc = lcsc
+        self.info_group.setEnabled(True)
+        
+        # Display Info
+        info_text = (
+            f"<b>LCSC:</b> {lcsc}<br>"
+            f"<b>MPN:</b> {part_info.get('mpn')}<br>"
+            f"<b>Mfr:</b> {part_info.get('manufacturer')}<br>"
+            f"<b>Desc:</b> {part_info.get('description')}<br>"
+        )
+        
+        self.lbl_info.setText(info_text)
+        self.lbl_info.setTextFormat(Qt.RichText)
+        
+        self.lbl_status.setText("<span style='color:green'>Part found. Verify details above.</span>")
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+        self.buttons.button(QDialogButtonBox.Ok).setFocus()
+
+    def _on_search_error(self, err_msg):
+        self.progress.hide()
+        self.btn_search.setEnabled(True)
+        self.lbl_status.setText(f"<span style='color:red'>Error: {err_msg}</span>")
+        self.lbl_info.setText("Search failed.")
+
+    def get_lcsc(self):
+        return self.resolved_lcsc

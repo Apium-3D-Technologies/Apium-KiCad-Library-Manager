@@ -10,7 +10,8 @@ from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
     QScrollArea, QMessageBox, QFormLayout, QGroupBox,
-    QDoubleSpinBox, QTextEdit, QComboBox, QCheckBox, QSizePolicy
+    QDoubleSpinBox, QTextEdit, QComboBox, QCheckBox, QSizePolicy,
+    QDialog
 )
 
 from ...config import SYMBOLS_PATH
@@ -23,6 +24,7 @@ from ...library_ops import (
 )
 from ...lcsc_api import fetch_part_info
 from ..mapping_dialog import PadMappingDialog
+from ..dialogs import GeometryReferenceDialog
 from ..workers import UpdateGeometryWorker
 from ...utils import extract_lcsc_number
 from PyQt5.QtWidgets import QInputDialog
@@ -319,17 +321,20 @@ class EditTab(QWidget):
              QMessageBox.warning(self, "Error", "Target part has no LCSC number defined.")
              return
 
-        # Prompt for Reference LCSC
-        ref_lcsc, ok = QInputDialog.getText(self, "Update Geometry", 
-            f"Enter Reference LCSC for {update_type.upper()}:", QLineEdit.Normal, "")
-        
-        if not ok or not ref_lcsc.strip():
+        if not target_lcsc:
+             QMessageBox.warning(self, "Error", "Target part has no LCSC number defined.")
+             return
+             
+        # Use new Dialog
+        dialog = GeometryReferenceDialog(update_type, self)
+        if dialog.exec_() != QDialog.Accepted:
             return
             
-        ref_lcsc = extract_lcsc_number(ref_lcsc)
+        ref_lcsc = dialog.get_lcsc()
         if not ref_lcsc:
-             QMessageBox.warning(self, "Error", "Invalid LCSC number.")
              return
+             
+        # No further extraction needed as Dialog handles it
 
         # Prepare properties to preserve
         props = sym_data.get("properties", {})
