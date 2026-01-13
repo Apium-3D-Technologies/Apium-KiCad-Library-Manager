@@ -19,7 +19,7 @@ class ApiumLibraryManager(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Apium KiCad Library Manager")
-        self.setFixedSize(1000, 725)
+        self.setFixedSize(1025, 755)
 
         # Set application icon
         icon_path = Path(__file__).parent.parent.parent / "assets" / "icon.ico"
