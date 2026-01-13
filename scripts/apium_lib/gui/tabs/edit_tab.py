@@ -81,6 +81,7 @@ class EditTab(QWidget):
         self.add_unit_btn = QPushButton("Add Unit")
         self.add_unit_btn.setToolTip("Open Unit Keypad")
         self.add_unit_btn.setFixedWidth(120)
+        self.add_unit_btn.setEnabled(False)
         
         value_layout = QHBoxLayout()
         value_layout.addWidget(self.edit_value) # Takes remaining space
@@ -97,6 +98,7 @@ class EditTab(QWidget):
         self.fetch_mfr_btn = QPushButton("Fetch")
         self.fetch_mfr_btn.setToolTip("Fetch Manufacturer, Description & Package from LCSC API")
         self.fetch_mfr_btn.setFixedWidth(120)
+        self.fetch_mfr_btn.setEnabled(False)
         
         mfr_layout = QHBoxLayout()
         mfr_layout.addWidget(self.edit_mfr)
@@ -115,6 +117,7 @@ class EditTab(QWidget):
         self.remap_btn = QPushButton("Remap Pads")
         self.remap_btn.setToolTip("Visually map Symbol Pins to Footprint Pads")
         self.remap_btn.setFixedWidth(120)
+        self.remap_btn.setEnabled(False)
         fp_layout.addWidget(self.remap_btn)
         self.form_layout.addRow("Footprint:", fp_layout)
         
@@ -147,6 +150,8 @@ class EditTab(QWidget):
         self.btn_to_inch = QPushButton("Convert mm -> Inch")
         self.btn_to_mm.setToolTip("Multiply current Offset values by 25.4")
         self.btn_to_inch.setToolTip("Divide current Offset values by 25.4")
+        self.btn_to_mm.setEnabled(False)
+        self.btn_to_inch.setEnabled(False)
         conv_layout.addWidget(self.btn_to_mm)
         conv_layout.addWidget(self.btn_to_inch)
         tools_label = QLabel("Tools:")
@@ -346,6 +351,13 @@ class EditTab(QWidget):
         self.edit_desc.clear()
         self.edit_odoo.clear()
         self.edit_mfr.clear()
+        
+        self.add_unit_btn.setEnabled(False)
+        self.fetch_mfr_btn.setEnabled(False)
+        self.remap_btn.setEnabled(False)
+        self.btn_to_mm.setEnabled(False)
+        self.btn_to_inch.setEnabled(False)
+        
         for s in self.off_spins:
             s.setValue(0)
         for s in self.rot_spins:
@@ -380,7 +392,16 @@ class EditTab(QWidget):
             self.rot_spins[1].setValue(transform.get("rot_y", 0))
             self.rot_spins[2].setValue(transform.get("rot_z", 0))
             
+            self.rot_spins[0].setValue(transform.get("rot_x", 0))
+            self.rot_spins[1].setValue(transform.get("rot_y", 0))
+            self.rot_spins[2].setValue(transform.get("rot_z", 0))
+            
         self.save_btn.setEnabled(True)
+        self.add_unit_btn.setEnabled(True)
+        self.fetch_mfr_btn.setEnabled(True)
+        self.remap_btn.setEnabled(True)
+        self.btn_to_mm.setEnabled(True)
+        self.btn_to_inch.setEnabled(True)
 
     def _fetch_manufacturer_info(self):
         item = self.list_widget.currentItem()
