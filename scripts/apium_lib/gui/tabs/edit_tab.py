@@ -2,6 +2,7 @@
 import logging
 from pathlib import Path
 from typing import Optional
+# from collections import Counter # Now handled in helpers
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
@@ -22,6 +23,9 @@ from ...library_ops import (
 )
 from ...lcsc_api import fetch_part_info
 from ..mapping_dialog import PadMappingDialog
+from ..workers import UpdateGeometryWorker
+from ...utils import extract_lcsc_number
+from PyQt5.QtWidgets import QInputDialog
 
 class EditTab(QWidget):
     """
@@ -53,8 +57,14 @@ class EditTab(QWidget):
         self.search_clear_btn = QPushButton("x")
         self.search_clear_btn.setFixedWidth(30)
         
+        self.search_unit_btn = QPushButton("Add Unit")
+        self.search_unit_btn.setToolTip("Open helper keypad to add search terms")
+        self.search_unit_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        self.search_unit_btn.setFixedWidth(85) # Increased from 70 for better visibility
+
         search_layout = QHBoxLayout()
         search_layout.addWidget(self.search_field)
+        search_layout.addWidget(self.search_unit_btn)
         search_layout.addWidget(self.search_clear_btn) # Add clear button
         search_layout.addWidget(self.search_btn)
         search_layout.addWidget(self.auto_search_switch)
@@ -74,12 +84,15 @@ class EditTab(QWidget):
         
         # Basic Fields
         self.edit_mpn = QLineEdit()
+        self.edit_mpn.setToolTip("Manufacturer Part Number")
         
         # Value Field with Unit Helper
         # Value Field with Unit Helper
         self.edit_value = QLineEdit()
+        self.edit_value.setToolTip("Electrical value (e.g. 10k, 100nF) or component name")
+
         self.add_unit_btn = QPushButton("Add Unit")
-        self.add_unit_btn.setToolTip("Open Unit Keypad")
+        self.add_unit_btn.setToolTip("Open helper keypad to append standard units/prefixes")
         self.add_unit_btn.setFixedWidth(120)
         self.add_unit_btn.setEnabled(False)
         
@@ -88,13 +101,22 @@ class EditTab(QWidget):
         value_layout.addWidget(self.add_unit_btn)
         
         self.edit_footprint = QLineEdit()
+        self.edit_footprint.setToolTip("Link to the PCB footprint file. Format: 'Library:FootprintName'")
+
         self.edit_package = QLineEdit()
+        self.edit_package.setToolTip("Physical package case code (e.g. 0603, SOIC-8)")
+
         self.edit_datasheet = QLineEdit()
+        self.edit_datasheet.setToolTip("URL or file path to the manufacturer datasheet")
+
         self.edit_odoo = QLineEdit()
         self.edit_odoo.setPlaceholderText("")
+        self.edit_odoo.setToolTip("Internal identifier for Odoo ERP integration (optional)")
         
         # Manufacturer + Fetch
         self.edit_mfr = QLineEdit()
+        self.edit_mfr.setToolTip("Name of the component manufacturer")
+
         self.fetch_mfr_btn = QPushButton("Fetch")
         self.fetch_mfr_btn.setToolTip("Fetch Manufacturer, Description & Package from LCSC API")
         self.fetch_mfr_btn.setFixedWidth(120)
@@ -105,11 +127,36 @@ class EditTab(QWidget):
         mfr_layout.addWidget(self.fetch_mfr_btn)
         
         self.edit_ref = QLineEdit()
+        self.edit_ref.setToolTip("KiCad Reference Designator prefix (e.g. R, C, U)")
         
         # Layout Order
         self.form_layout.addRow("MPN / Part-Nr:", self.edit_mpn)
         self.form_layout.addRow("Reference:", self.edit_ref)
         self.form_layout.addRow("Value:", value_layout) # Updated row
+
+        # Geometry Reference Row
+        geo_layout = QHBoxLayout()
+        self.btn_ref_sym = QPushButton("Change Symbol")
+        self.btn_ref_fp = QPushButton("Change Footprint")
+        self.btn_ref_3d = QPushButton("Change 3D Model")
+        
+        self.btn_ref_sym.setToolTip("Update Symbol geometry from another LCSC part")
+        self.btn_ref_fp.setToolTip("Update Footprint geometry from another LCSC part")
+        self.btn_ref_3d.setToolTip("Update 3D Model geometry from another LCSC part")
+        
+        # Make buttons equal size and fill row
+        for btn in [self.btn_ref_sym, self.btn_ref_fp, self.btn_ref_3d]:
+            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        
+        self.btn_ref_sym.setEnabled(False)
+        self.btn_ref_fp.setEnabled(False)
+        self.btn_ref_3d.setEnabled(False)
+        
+        geo_layout.addWidget(self.btn_ref_sym)
+        geo_layout.addWidget(self.btn_ref_fp)
+        geo_layout.addWidget(self.btn_ref_3d)
+        
+        self.form_layout.addRow("Geometry Ref:", geo_layout)
         
         # Footprint Row with Remap
         fp_layout = QHBoxLayout()
@@ -136,6 +183,7 @@ class EditTab(QWidget):
         self.edit_desc = QTextEdit()
         self.edit_desc.setPlaceholderText("")
         self.edit_desc.setFixedHeight(80) 
+        self.edit_desc.setToolTip("Functional description of the component")
         desc_label = QLabel("Description:")
         desc_label.setStyleSheet("font-weight: bold;")
         self.form_layout.addRow(desc_label, self.edit_desc)
@@ -247,7 +295,86 @@ class EditTab(QWidget):
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
         self.remap_btn.clicked.connect(self._show_remapping_dialog)
+        self.remap_btn.clicked.connect(self._show_remapping_dialog)
         self.search_clear_btn.clicked.connect(self.search_field.clear)
+        self.search_unit_btn.clicked.connect(self._show_search_unit_dialog)
+        
+        self.btn_ref_sym.clicked.connect(lambda: self._on_update_geometry("symbol"))
+        self.btn_ref_fp.clicked.connect(lambda: self._on_update_geometry("footprint"))
+        self.btn_ref_3d.clicked.connect(lambda: self._on_update_geometry("model"))
+
+    def _on_update_geometry(self, update_type: str):
+        item = self.list_widget.currentItem()
+        if not item: return
+        
+        sym_data = item.data(Qt.UserRole)
+        target_name = sym_data["name"]
+        
+        # Determine target LCSC
+        target_lcsc = sym_data.get("lcsc", "")
+        if not target_lcsc:
+            target_lcsc = sym_data.get("properties", {}).get("LCSC", "")
+            
+        if not target_lcsc:
+             QMessageBox.warning(self, "Error", "Target part has no LCSC number defined.")
+             return
+
+        # Prompt for Reference LCSC
+        ref_lcsc, ok = QInputDialog.getText(self, "Update Geometry", 
+            f"Enter Reference LCSC for {update_type.upper()}:", QLineEdit.Normal, "")
+        
+        if not ok or not ref_lcsc.strip():
+            return
+            
+        ref_lcsc = extract_lcsc_number(ref_lcsc)
+        if not ref_lcsc:
+             QMessageBox.warning(self, "Error", "Invalid LCSC number.")
+             return
+
+        # Prepare properties to preserve
+        props = sym_data.get("properties", {})
+        # Ensure we have the latest form values though? 
+        # Ideally we save first or pull from form to be safe.
+        # Let's pull from form currently displayed to be most accurate
+        current_props = {
+            "MPN": self.edit_mpn.text().strip(),
+            "Value": self.edit_value.text().strip(),
+            "Footprint": self.edit_footprint.text().strip(),
+            "Package": self.edit_package.text().strip(),
+            "Datasheet": self.edit_datasheet.text().strip(),
+            "Manufacturer": self.edit_mfr.text().strip(),
+            "Description": self.edit_desc.toPlainText().strip(),
+            "Reference": self.edit_ref.text().strip(),
+            "LCSC": target_lcsc # Enforce target LCSC
+        }
+
+        self.status_label.setText(f"Updating {update_type} from {ref_lcsc}...")
+        self.editor_container.setEnabled(False)
+        
+        self.worker = UpdateGeometryWorker(target_name, target_lcsc, ref_lcsc, update_type, current_props)
+        self.worker.finished.connect(lambda s, m: self._on_geometry_update_finished(s, m, item))
+        self.worker.start()
+
+    def _on_geometry_update_finished(self, success, message, item):
+        self.editor_container.setEnabled(True)
+        if success:
+            self.status_label.setText(f"Success: {message}")
+            QMessageBox.information(self, "Success", message)
+            
+            # Refresh item
+            # We need to re-parse or minimally re-select
+            # Re-selecting might trigger reload from stale list data?
+            # It's better to reload the list or at least this item.
+            # search_components() is heavy but safe.
+            self.search_components() # Refresh to reload symbol from disk
+            
+            # Try to re-select 
+            # (search_components clears list, so item ref might be invalid or row changed)
+            self.auto_load_part(self.edit_mpn.text().strip()) # Try to find by MPN
+            
+        else:
+            self.status_label.setText(f"Error: {message}")
+            QMessageBox.critical(self, "Update Failed", message)
 
     def _setup_search_connections(self):
         try:
@@ -282,6 +409,16 @@ class EditTab(QWidget):
         current_text = self.edit_value.text().strip()
         self.edit_value.setText(current_text + unit)
 
+    def _show_search_unit_dialog(self):
+        from ..dialogs import UnitKeypadDialog
+        dlg = UnitKeypadDialog(self)
+        dlg.unit_selected.connect(self._on_search_unit_selected)
+        dlg.exec_()
+        
+    def _on_search_unit_selected(self, unit):
+        current = self.search_field.text()
+        self.search_field.setText(current + unit)
+
     def search_components(self):
         """Execute search for components to edit."""
         query = self.search_field.text().strip().lower()
@@ -297,31 +434,21 @@ class EditTab(QWidget):
         # Filter out derived symbols (like _0_1)
         main_symbols = [sym for sym in symbols if not sym["name"].endswith("_0_1")]
         
-        unique = {}
-        if not query:
-            for sym in main_symbols:
-                unique[sym["name"]] = sym
-        else:
-            for sym in main_symbols:
-                found = (
-                    query in sym["name"].lower()
-                    or query in sym.get("mpn", "").lower()
-                    or query in sym.get("lcsc", "").lower()
-                )
-                if not found:
-                     for propkey, propval in sym.get("properties", {}).items():
-                         if query in str(propval).lower():
-                             found = True
-                             break
-                if found:
-                    unique[sym["name"]] = sym
+        from ..result_widget import SearchResultWidget
+        from ..search_helpers import filter_symbols, get_duplicate_status
 
-        results = list(unique.values())
+        # 1. Filter Symbols
+        results = filter_symbols(main_symbols, query)
+
         if not results:
             self.status_label.setText("No components found.")
             return
-
-        from ..result_widget import SearchResultWidget
+        
+        # 2. Calculate Duplicates
+        dup_map = get_duplicate_status(results)
+        
+        # 3. Calculate total duplicates for status
+        total_dups = sum(1 for is_dup in dup_map.values() if is_dup)
 
         for sym in results:
             mpn = sym.get("mpn") or sym.get("name")
@@ -329,17 +456,21 @@ class EditTab(QWidget):
             if not lcsc:
                  lcsc = sym.get("properties", {}).get("LCSC", "?")
             
-            # format: MPN - [LCSC] - Open JLC Parts
-            # Created via custom widget
+            is_duplicate = dup_map.get(sym["name"], False)
+            
+            # format: ! MPN - [LCSC] - Open JLC Parts
             item = QListWidgetItem()
-            widget = SearchResultWidget(mpn, lcsc, item, self.list_widget)
+            widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate)
             item.setSizeHint(widget.sizeHint())
             
             self.list_widget.addItem(item)
             self.list_widget.setItemWidget(item, widget)
             item.setData(Qt.UserRole, sym)
             
-        self.status_label.setText(f"{len(results)} component(s) found.")
+        if total_dups > 0:
+            self.status_label.setText(f"{len(results)} component(s) found - {total_dups} duplicate(s).")
+        else:
+            self.status_label.setText(f"{len(results)} component(s) found.")
 
     def _clear_form(self):
         self.edit_mpn.clear()
@@ -357,6 +488,10 @@ class EditTab(QWidget):
         self.remap_btn.setEnabled(False)
         self.btn_to_mm.setEnabled(False)
         self.btn_to_inch.setEnabled(False)
+        
+        self.btn_ref_sym.setEnabled(False)
+        self.btn_ref_fp.setEnabled(False)
+        self.btn_ref_3d.setEnabled(False)
         
         for s in self.off_spins:
             s.setValue(0)
@@ -402,6 +537,10 @@ class EditTab(QWidget):
         self.remap_btn.setEnabled(True)
         self.btn_to_mm.setEnabled(True)
         self.btn_to_inch.setEnabled(True)
+        
+        self.btn_ref_sym.setEnabled(True)
+        self.btn_ref_fp.setEnabled(True)
+        self.btn_ref_3d.setEnabled(True)
 
     def _fetch_manufacturer_info(self):
         item = self.list_widget.currentItem()

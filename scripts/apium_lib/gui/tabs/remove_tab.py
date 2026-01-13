@@ -5,8 +5,10 @@ from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
-    QCheckBox, QScrollArea, QDialog
+    QLineEdit, QPushButton, QListWidget, QListWidgetItem,
+    QCheckBox, QScrollArea, QDialog, QSizePolicy
 )
+# from collections import Counter # Now handled in helpers
 
 from ...config import SYMBOLS_PATH
 from ...library_ops import (
@@ -42,11 +44,18 @@ class RemoveTab(QWidget):
         self.search_btn.setEnabled(False)
         self.search_clear_btn = QPushButton("x")
         self.search_clear_btn.setFixedWidth(30)
+
+        self.search_unit_btn = QPushButton("Add Unit")
+        self.search_unit_btn.setToolTip("Open helper keypad to add search terms")
+        self.search_unit_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        self.search_unit_btn.setFixedWidth(85) # Increased from 70 for better visibility
+
         self.auto_search_switch = QCheckBox("Auto Search")
         self.auto_search_switch.setChecked(True)
 
         search_layout = QHBoxLayout()
         search_layout.addWidget(self.search_field)
+        search_layout.addWidget(self.search_unit_btn)
         search_layout.addWidget(self.search_clear_btn)
         search_layout.addWidget(self.search_btn)
         search_layout.addWidget(self.auto_search_switch)
@@ -78,6 +87,7 @@ class RemoveTab(QWidget):
         self.auto_search_switch.stateChanged.connect(self._on_auto_search_toggle)
         self.search_btn.clicked.connect(self.search_components)
         self.search_clear_btn.clicked.connect(self.search_field.clear)
+        self.search_unit_btn.clicked.connect(self._show_search_unit_dialog)
         self.list_widget.currentItemChanged.connect(self._on_select_component)
         self.remove_btn.clicked.connect(self._on_remove_confirm)
 
@@ -104,6 +114,16 @@ class RemoveTab(QWidget):
         if self.auto_search_switch.isChecked() and self.search_field.text().strip():
             self.search_components()
 
+    def _show_search_unit_dialog(self):
+        from ..dialogs import UnitKeypadDialog
+        dlg = UnitKeypadDialog(self)
+        dlg.unit_selected.connect(self._on_search_unit_selected)
+        dlg.exec_()
+        
+    def _on_search_unit_selected(self, unit):
+        current = self.search_field.text()
+        self.search_field.setText(current + unit)
+
     def search_components(self):
         """Perform search based on input."""
         query = self.search_field.text().strip().lower()
@@ -119,31 +139,18 @@ class RemoveTab(QWidget):
         # Filter derived symbols
         main_symbols = [sym for sym in symbols if not sym["name"].endswith("_0_1")]
         
-        unique = {}
-        if not query:
-            for sym in main_symbols:
-                unique[sym["name"]] = sym
-        else:
-            for sym in main_symbols:
-                found = (
-                    query in sym["name"].lower()
-                    or query in sym.get("mpn", "").lower()
-                    or query in sym.get("lcsc", "").lower()
-                )
-                if not found:
-                    for propkey, propval in sym.get("properties", {}).items():
-                        if query in str(propval).lower():
-                            found = True
-                            break
-                if found:
-                    unique[sym["name"]] = sym
-        results = list(unique.values())
+        from ..search_helpers import filter_symbols, get_duplicate_status
+        from ..result_widget import SearchResultWidget
+
+        # 1. Filter
+        results = filter_symbols(main_symbols, query)
         
+        # 2. Calculate Duplicates
+        dup_map = get_duplicate_status(results)
+
         if not results:
             self.status_label.setText("No matching components found.")
             return
-
-        from ..result_widget import SearchResultWidget
 
         for sym in results:
             lcsc_disp = sym.get("lcsc", "")
@@ -153,14 +160,16 @@ class RemoveTab(QWidget):
             # Use name as MPN equivalent here
             mpn = sym['name']
             
+            is_duplicate = dup_map.get(sym["name"], False)
+            
             item = QListWidgetItem()
-            widget = SearchResultWidget(mpn, lcsc_disp, item, self.list_widget)
+            widget = SearchResultWidget(mpn, lcsc_disp, item, self.list_widget, is_duplicate=is_duplicate)
             item.setSizeHint(widget.sizeHint())
             
             self.list_widget.addItem(item)
             self.list_widget.setItemWidget(item, widget)
             item.setData(Qt.UserRole, sym)
-
+            
         self.status_label.setText(f"{len(results)} component(s) found.")
 
     def _on_select_component(self, current, previous):

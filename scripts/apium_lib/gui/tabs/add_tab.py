@@ -351,6 +351,12 @@ class AddTab(QWidget):
         self.active_field = None
         self.current_lcsc = None
         self.part_info = None
+        
+        # Reset Advanced Settings
+        self.ref_group.setChecked(False)
+        self._ref_sources = {"symbol": None, "footprint": None, "model": None}
+        self._update_ref_status()
+        
         self.info_label.setText("")
         self.validation_label.setText("")
 
@@ -777,13 +783,33 @@ class AddTab(QWidget):
 
     def _update_ref_status(self):
         active = []
-        if self._ref_sources["symbol"]: active.append("Sym")
-        if self._ref_sources["footprint"]: active.append("FP")
-        if self._ref_sources["model"]: active.append("3D")
+        
+        # Helper for link formatting
+        def _fmt_link(p):
+            # style='color: white' to override default blue link color
+            # standard <a> tag is usually underlined, but we enforce it if needed.
+            return f"<a href='https://jlcpcb.com/partdetail/{p}' style='color: white;'>{p}</a>"
+
+        if self._ref_sources["symbol"]: 
+            part = self._ref_sources["symbol"]
+            active.append(f"Symbol [{_fmt_link(part)}]")
+        if self._ref_sources["footprint"]: 
+            part = self._ref_sources["footprint"]
+            active.append(f"Footprint [{_fmt_link(part)}]")
+        if self._ref_sources["model"]: 
+            part = self._ref_sources["model"]
+            active.append(f"3D Model [{_fmt_link(part)}]")
         
         if active:
-            self.lbl_ref_status.setText(f"Active References: {', '.join(active)}")
-            self.lbl_ref_status.setStyleSheet("color: #d9534f; font-weight: bold;") # Red/Orange
+            # "Active References:" in Red, Rest in White
+            content = ", ".join(active)
+            html = f"<span style='color: #d9534f; font-weight: bold;'>Active References:</span> <span style='color: white;'>{content}</span>"
+            
+            self.lbl_ref_status.setText(html)
+            self.lbl_ref_status.setTextFormat(Qt.RichText)
+            self.lbl_ref_status.setOpenExternalLinks(True)
+            # Clear previous stylesheet to let HTML styling take precedence without inheritance issues
+            self.lbl_ref_status.setStyleSheet("") 
         else:
             self.lbl_ref_status.setText("Using Target (Default)")
             self.lbl_ref_status.setStyleSheet("color: #808080; font-style: italic;")
