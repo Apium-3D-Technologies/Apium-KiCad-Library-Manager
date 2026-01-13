@@ -84,3 +84,47 @@ class AddPartWorker(QThread):
                     shutil.rmtree(self.temp_dir)
             except Exception as e:
                 logging.warning(f"Failed to cleanup temp dir: {e}")
+
+class UpdateGeometryWorker(QThread):
+    finished = pyqtSignal(bool, str)
+    log_message = pyqtSignal(str)
+
+    def __init__(self, target_id: str, target_lcsc: str, ref_lcsc: str, update_type: str, current_properties: dict = None):
+        """
+        update_type: 'symbol', 'footprint', or 'model'
+        """
+        super().__init__()
+        self.target_id = target_id
+        self.target_lcsc = target_lcsc
+        self.ref_lcsc = ref_lcsc
+        self.update_type = update_type
+        self.current_properties = current_properties
+        self.temp_dir = Path(os.getenv("TEMP")) / "apium_kicad_update"
+
+    def run(self):
+        handler = SignalLogHandler(self.log_message)
+        logging.getLogger().addHandler(handler)
+
+        try:
+            # Import here to avoid circular dependencies if any
+            from ..part_processor import update_part_geometry
+            
+            success, message = update_part_geometry(
+                target_id=self.target_id,
+                target_lcsc=self.target_lcsc,
+                ref_lcsc=self.ref_lcsc,
+                update_type=self.update_type,
+                temp_dir=self.temp_dir,
+                current_properties=self.current_properties
+            )
+            self.finished.emit(success, message)
+        except Exception as e:
+            self.finished.emit(False, str(e))
+        finally:
+            logging.getLogger().removeHandler(handler)
+            try:
+                if self.temp_dir.exists():
+                    shutil.rmtree(self.temp_dir)
+            except Exception as e:
+                logging.warning(f"Failed to cleanup temp dir: {e}")
+

@@ -130,12 +130,13 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
             logging.debug(f"Removing block for symbol '{symbol_name}'")
             removed = True
             new_content += pre_symbol_chunk.rstrip()
-            current_pos = i
         else:
             new_content += pre_symbol_chunk
             new_content += content[start:i]
-            current_pos = i
 
+        current_pos = i
+    new_content += content[current_pos:]
+    
     if removed and new_content.strip().startswith("(kicad_symbol_lib"):
         backup_path = str(lib_path) + ".bak"
         try:
@@ -164,6 +165,7 @@ def merge_symbol_into_library(
     package: str = None,
     part_nr: str = None,
     reference: str = None,
+    lcsc: str = None,
 ) -> bool:
     """
     Merge a symbol from a downloaded file into the main library.
@@ -235,6 +237,24 @@ def merge_symbol_into_library(
     # Add Part-Nr. property if provided
     if part_nr:
         symbol_content = insert_property(symbol_content, "Part-Nr.", part_nr)
+
+    # Add LCSC property if provided
+    if lcsc:
+        # Check if LCSC property exists first to avoid duplicates or multiple handling if needed
+        # But insert_property logic above inserts a new line. We should try to replace if exists.
+        # Actually insert_property is a bit simple. Let's use regex sub if likely to exist, or insert.
+        # The symbol from reference might contain an OLD LCSC property. We definitely want to OVERWRITE it.
+        
+        # Try to replace existing LCSC property
+        if re.search(r'\(property\s+"LCSC"\s+"[^"]*"', symbol_content):
+            symbol_content = re.sub(
+                r'\(property\s+"LCSC"\s+"[^"]*"',
+                f'(property "LCSC" "{lcsc}"',
+                symbol_content,
+            )
+        else:
+            # Insert new
+            symbol_content = insert_property(symbol_content, "LCSC", lcsc)
 
     # Update Reference Designator if provided
     if reference:

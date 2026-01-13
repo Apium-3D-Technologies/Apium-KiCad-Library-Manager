@@ -191,7 +191,8 @@ def process_part(
             description=description,
             package=package,
             part_nr=mpn, # Part-Nr. mirrors MPN
-            reference=reference
+            reference=reference,
+            lcsc=lcsc_number
         ):
             symbol_ref = f"{SYMBOL_LIB_NAME}:{part_id}"
             logging.info(f"    -> {symbol_ref}")
@@ -217,3 +218,128 @@ def process_part(
         # Log traceback as debug info
         logging.debug(traceback.format_exc())
         return False, str(e)
+
+
+def update_part_geometry(
+    target_id: str,
+    target_lcsc: str,
+    ref_lcsc: str,
+    update_type: str,
+    temp_dir: Path,
+    current_properties: dict = None
+) -> Tuple[bool, str]:
+    """
+    Update a specific geometry (Symbol, Footprint, or Model) from a reference part.
+    Preserves the target's LCSC number and other properties.
+    """
+    logging.info(f"\n{'=' * 60}")
+    logging.info(f"Updating Geometry for {target_id}")
+    logging.info(f"Source: {ref_lcsc} -> Target: {target_lcsc}")
+    logging.info(f"Type: {update_type}")
+    logging.info(f"{'=' * 60}")
+    
+    # temp_dir is passed ready to be used
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    
+    try:
+        # 1. Download Reference Part
+        logging.info(f"  Downloading reference part {ref_lcsc}...")
+        ref_dir = temp_dir / ref_lcsc
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        
+        if not run_jlc2kicad(ref_lcsc, ref_dir):
+            return False, f"Failed to download reference part {ref_lcsc}"
+            
+        # 2. Perform Update based on type
+        if update_type == "symbol":
+            logging.info("  Updating Symbol...")
+            # Source symbol
+            symbol_file = ref_dir / "symbol" / "temp_symbol.kicad_sym"
+            if not symbol_file.exists():
+                symbol_file = ref_dir / "temp_symbol.kicad_sym"
+            
+            if not symbol_file.exists():
+                 return False, "Reference symbol file not found"
+            
+            target_symbol_lib = SYMBOLS_DIR / f"{SYMBOL_LIB_NAME}.kicad_sym"
+            
+            # Remove old symbol first (clean replacement) - optional but safer to ensure clean slate?
+            # Actually merge_symbol_into_library appends, it doesn't replace in-place well if it exists?
+            # library_ops.py: "Warning: Symbol ... already exists ... skipping"
+            # SO we MUST remove it first!
+            from .library_ops import remove_symbol_from_library
+            remove_symbol_from_library(target_symbol_lib, target_id)
+            
+            # Prepare properties
+            props = current_properties or {}
+            val = props.get("Value", target_id)
+            mpn = props.get("MPN", "")
+            mfr = props.get("Manufacturer", "")
+            desc = props.get("Description", "")
+            pkg = props.get("Package", "")
+            ref = props.get("Reference", "U") # Default U
+            
+            if merge_symbol_into_library(
+                symbol_file=symbol_file,
+                target_lib=target_symbol_lib,
+                new_name=target_id,         # Keep same ID
+                footprint_ref=props.get("Footprint"), # Keep same footprint ref if not changing FP
+                value_override=val,
+                manufacturer=mfr,
+                mpn=mpn,
+                description=desc,
+                package=pkg,
+                part_nr=mpn,
+                reference=ref,
+                lcsc=target_lcsc # CRITICAL: Ensure we write the TARGET LCSC
+            ):
+                 return True, f"Symbol updated from {ref_lcsc}"
+            else:
+                 return False, "Failed to merge symbol"
+
+        elif update_type == "footprint":
+            logging.info("  Updating Footprint...")
+            # Source footprint
+            fp_source = ref_dir / "temp_footprint"
+            if not fp_source.exists(): fp_source = ref_dir / "temp_footprint.pretty"
+            
+            if not fp_source.exists():
+                return False, "Reference footprint source not found"
+            
+            fp_ref = copy_footprint(fp_source, FOOTPRINTS_DIR, target_id, patch_pads=True)
+            
+            if fp_ref:
+                return True, f"Footprint updated from {ref_lcsc}"
+            else:
+                return False, "Failed to copy footprint"
+
+        elif update_type == "model":
+            logging.info("  Updating 3D Model...")
+            # Source model
+            model_source = ref_dir / "temp_footprint" / "packages3d"
+            if not model_source.exists(): model_source = ref_dir / "temp_footprint.pretty" / "packages3d"
+            if not model_source.exists(): model_source = ref_dir / "temp_footprint.pretty" / "3dmodels"
+            
+            # Remove old model first? copy_3d_model skips if exists.
+            # We need to force overwrite or delete old.
+            # copy_3d_model implementation: "if target_model.exists(): skipping"
+            # So we MUST delete old models for this ID.
+            
+            # Naive delete of potential model files
+            for ext in [".step", ".stp", ".wrl", ".STEP", ".STP", ".WRL"]:
+                old_f = MODELS_DIR / f"{target_id}{ext}"
+                if old_f.exists():
+                    old_f.unlink()
+            
+            if copy_3d_model(model_source, MODELS_DIR, target_id):
+                 return True, f"3D Model updated from {ref_lcsc}"
+            else:
+                 return False, "Failed to copy 3D model"
+        
+        return False, "Unknown update type"
+
+    except Exception as e:
+        logging.error(f"  ✗ Update failed: {e}")
+        logging.debug(traceback.format_exc())
+        return False, str(e)
+
