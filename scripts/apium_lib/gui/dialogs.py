@@ -124,7 +124,7 @@ class UnitKeypadDialog(QDialog):
         add_section("Resistance", ["mΩ", "Ω", "kΩ", "MΩ"])
         
         # Capacitance (Ascending)
-        add_section("Capacitance", ["pF", "nF", "µF", "uF", "mF"])
+        add_section("Capacitance", ["pF", "nF", "µF", "mF", "F"])
         
         # Inductance (Ascending)
         add_section("Inductance", ["nH", "µH", "mH", "H"])
