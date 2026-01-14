@@ -1,5 +1,5 @@
 
-import logging
+
 from typing import Optional
 
 from PyQt5.QtCore import Qt
@@ -448,17 +448,16 @@ class AddTab(QWidget):
 
     def _update_part_info(self):
         """Update UI with fetched part information."""
-        logging.info(f"update_part_info called. part_info type: {type(self.part_info)}")
         if self.part_info is None or not isinstance(self.part_info, dict):
-            logging.warning("part_info is None or valid dict, skipping update.")
+            # logging.warning("part_info is None or valid dict, skipping update.")
             return
 
         # 1. Populate basic fields
-        mfr = self.part_info.get("manufacturer", "")
+        mpn_text = self.part_info.get("mpn", "")
         
         # Block signals to prevent _on_input_change from clearing self.part_info
         self.mfr_entry.blockSignals(True)
-        self.mfr_entry.setText(mfr)
+        self.mfr_entry.setText(mpn_text)
         self.mfr_entry.blockSignals(False)
         
         # 2. Populate Value (Default to MPN if Value not set)
@@ -573,98 +572,7 @@ class AddTab(QWidget):
             
         return "U" # Default to IC
 
-        # Formatting Info
-        self.part_info = part_info
-        
-        def _format_info(info):
-            # Styled HTML Table for better aesthetics
-            html = """
-            <style>
-                table {
-                    border-collapse: collapse;
-                    width: 100%;
-                    font-family: 'Century Gothic', sans-serif;
-                }
-                td.label {
-                    font-weight: bold;
-                    color: #e0e0e0;
-                    padding: 4px 8px 4px 0;
-                    vertical-align: top;
-                    width: 120px;
-                }
-                td.value {
-                    color: #ffffff;
-                    padding: 4px 0;
-                }
-                a { color: #4a90e2; text-decoration: none; font-weight: bold; }
-            </style>
-            <table>
-            """
-            
-            rows = []
-            
-            mpn = info.get("mpn", "")
-            mfr = info.get("manufacturer", "")
-            lcsc_num = info.get("lcsc", "")
-            package = info.get("package", "")
-            datasheet = info.get("datasheet", "")
-            desc = info.get("description", "")
-            basic = info.get("basic", "Unknown")
-            price = info.get("price", "-")
-            stock = info.get("stock", "")
 
-            if mpn: rows.append(("MPN", mpn))
-            if mfr: rows.append(("Manufacturer", mfr))
-            
-            # Value prediction
-            val = mpn if mpn else "Unknown"
-            rows.append(("Value (Auto)", val))
-
-            if lcsc_num: rows.append(("LCSC", lcsc_num))
-            if package: rows.append(("Package", package))
-            
-            if datasheet:
-                rows.append(("Datasheet", f"<a href='{datasheet}'>Open PDF</a>"))
-            
-            if basic == "Basic":
-                rows.append(("Type", "<span style='color:#4caf50; font-weight:bold;'>Basic</span>"))
-            elif basic == "Extended":
-                 rows.append(("Type", "<span style='color:#ff9800; font-weight:bold;'>Extended</span>"))
-            else:
-                 rows.append(("Type", basic))
-
-            rows.append(("Price", price))
-            if stock: rows.append(("Stock", stock))
-            
-            if desc:
-                # Description often long, maybe separate logic or just row
-                rows.append(("Description", desc))
-
-            for label, val in rows:
-                html += f"<tr><td class='label'>{label}:</td><td class='value'>{val}</td></tr>"
-            
-            html += "</table>"
-            return html
-
-        self.info_label.setText(_format_info(part_info))
-        
-        # Ensure links open
-        self.info_label.setOpenExternalLinks(True)
-        
-        if part_info.get("mpn"):
-             self.value_entry.setText(part_info["mpn"])
-             mfr = part_info.get("manufacturer", "")
-             status_text = f"Part found: {part_info['mpn']}"
-             if mfr: status_text += f" ({mfr})"
-             self._set_status(status_text, "success")
-        else:
-             self.value_entry.setText(lcsc)
-             self._set_status(f"Part found: {lcsc}", "success")
-             
-        # Enable Value editing
-        self.value_entry.setEnabled(True)
-        self.value_clear_btn.setEnabled(True)
-        self._update_button_states()
 
     def _on_search_error(self, error_msg: str):
         self._show_progress(False)
