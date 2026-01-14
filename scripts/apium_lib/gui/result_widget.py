@@ -42,7 +42,7 @@ class SearchResultWidget(QWidget):
     Custom widget for search results to support clickable LCSC links.
     Format: ! MPN - [LCSC] - Open JLC Parts
     """
-    def __init__(self, mpn: str, lcsc: str, item: QListWidgetItem, list_widget: QListWidget, is_duplicate: bool = False):
+    def __init__(self, mpn: str, lcsc: str, item: QListWidgetItem, list_widget: QListWidget, is_duplicate: bool = False, jlc_status: str = "Unknown"):
         super().__init__()
         self.lcsc = lcsc
         self.item = item
@@ -63,6 +63,19 @@ class SearchResultWidget(QWidget):
             self.lbl_alert.setStyleSheet("color: #FFA500; font-weight: bold; font-size: 14pt; background-color: transparent;")
             self.lbl_alert.setTextInteractionFlags(Qt.NoTextInteraction)
             layout.addWidget(self.lbl_alert)
+
+        # 0b. JLC Status Dot (●)
+        # Colors: Basic=Green, Extended=Orange, Unknown=Gray
+        dot_color = "#808080" # Gray default
+        if jlc_status == "Basic":
+            dot_color = "#00FF00" # Green
+        elif jlc_status == "Extended":
+            dot_color = "#FFA500" # Orange
+            
+        self.lbl_dot = QLabel("● ")
+        self.lbl_dot.setStyleSheet(f"color: {dot_color}; font-size: 12pt; background-color: transparent;")
+        self.lbl_dot.setTextInteractionFlags(Qt.NoTextInteraction)
+        layout.addWidget(self.lbl_dot)
         
         # 1. MPN + Opening Bracket
         self.lbl_pre = QLabel(f"{mpn} - [")
@@ -101,7 +114,7 @@ class SearchResultWidget(QWidget):
         self.lbl_mid.mousePressEvent = self._on_row_click
         self.mousePressEvent = self._on_row_click
 
-        self.mousePressEvent = self._on_row_click
+
         
         if hasattr(self, 'lbl_alert'):
              self.lbl_alert.mousePressEvent = self._on_row_click
