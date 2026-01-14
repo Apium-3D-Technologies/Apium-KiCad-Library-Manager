@@ -62,13 +62,14 @@ class AddPartWorker(QThread):
     finished = pyqtSignal(bool, str)
     log_message = pyqtSignal(str)
 
-    def __init__(self, lcsc_number, value_override=None, patch_confirmed=None, ref_sources=None, reference=None):
+    def __init__(self, lcsc_number, value_override=None, patch_confirmed=None, ref_sources=None, reference=None, jlc_status=None):
         super().__init__()
         self.lcsc_number = lcsc_number
         self.value_override = value_override
         self.patch_confirmed = patch_confirmed
         self.ref_sources = ref_sources or {}
         self.reference = reference
+        self.jlc_status = jlc_status
         self.temp_dir = Path(os.getenv("TEMP")) / "apium_kicad_import"
 
     def run(self):
@@ -85,7 +86,8 @@ class AddPartWorker(QThread):
                 ref_symbol=self.ref_sources.get('symbol'),
                 ref_footprint=self.ref_sources.get('footprint'),
                 ref_model=self.ref_sources.get('model'),
-                reference=self.reference
+                reference=self.reference,
+                jlc_status=self.jlc_status
             )
             self.finished.emit(success, message)
         except Exception as e:
