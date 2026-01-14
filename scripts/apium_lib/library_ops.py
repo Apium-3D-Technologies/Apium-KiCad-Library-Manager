@@ -166,6 +166,7 @@ def merge_symbol_into_library(
     part_nr: str = None,
     reference: str = None,
     lcsc: str = None,
+    jlc_status: str = None,
 ) -> bool:
     """
     Merge a symbol from a downloaded file into the main library.
@@ -264,6 +265,19 @@ def merge_symbol_into_library(
             f'(property "Reference" "{reference}"',
             symbol_content,
         )
+
+    # Add JLC-Avbl property if provided
+    if jlc_status:
+        # Try to replace existing JLC-Avbl property
+        if re.search(r'\(property\s+"JLC-Avbl"\s+"[^"]*"', symbol_content):
+            symbol_content = re.sub(
+                r'\(property\s+"JLC-Avbl"\s+"[^"]*"',
+                f'(property "JLC-Avbl" "{jlc_status}"',
+                symbol_content,
+            )
+        else:
+            # Insert new
+            symbol_content = insert_property(symbol_content, "JLC-Avbl", jlc_status)
 
     if not target_lib.exists():
         initial_content = """(kicad_symbol_lib
@@ -552,8 +566,8 @@ def get_footprint_filename(footprint_name: str) -> Optional[Path]:
         return fp_file
     return None
 
-def get_3d_model_transform(footprint_name: str) -> Dict[str, float]:
-    result = {"x": 0.0, "y": 0.0, "z": 0.0, "rot_x": 0.0, "rot_y": 0.0, "rot_z": 0.0}
+def get_3d_model_transform(footprint_name: str) -> Dict[str, any]:
+    result = {"x": 0.0, "y": 0.0, "z": 0.0, "rot_x": 0.0, "rot_y": 0.0, "rot_z": 0.0, "native_unit": "mm"}
     fp_file = get_footprint_filename(footprint_name)
     if not fp_file:
         return result
@@ -564,13 +578,25 @@ def get_3d_model_transform(footprint_name: str) -> Dict[str, float]:
         return result
     model_body = model_match.group(1)
     
-    # KiCad uses 'at' for offset/translation in 3D models. older versions might use 'offset'
-    offset_match = re.search(r'\((?:at|offset)\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
+    # KiCad uses 'at' for offset/translation in 3D models.
+    # 'at' usually implies Inches in legacy files. 'offset' implies MM in new files.
+    # We standardize output to MM for the UI.
+    
+    # Check for 'offset' (MM)
+    offset_match = re.search(r'\(offset\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
     if offset_match:
         result["x"] = float(offset_match.group(1))
         result["y"] = float(offset_match.group(2))
         result["z"] = float(offset_match.group(3))
-        
+    else:
+        # Check for 'at' (Inches) -> Convert to MM
+        at_match = re.search(r'\(at\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
+        if at_match:
+            result["x"] = float(at_match.group(1)) * 25.4
+            result["y"] = float(at_match.group(2)) * 25.4
+            result["z"] = float(at_match.group(3)) * 25.4
+            result["native_unit"] = "inch"
+
     rotate_match = re.search(r'\(rotate\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
     if rotate_match:
         result["rot_x"] = float(rotate_match.group(1))
@@ -616,17 +642,23 @@ def update_3d_model_transform(footprint_name: str, transform: Dict[str, float]) 
     at_pattern = r'\(at\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
     offset_pattern = r'\(offset\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
     
-    new_at = f"(at {xyz_str(transform['x'], transform['y'], transform['z'])})"
+    # If using 'at', we MUST write INCHES
+    new_at_inch = f"(at {xyz_str(transform['x']/25.4, transform['y']/25.4, transform['z']/25.4)})"
+    
+    # If using 'offset', we MUST write MM
+    new_offset_mm = f"(offset {xyz_str(transform['x'], transform['y'], transform['z'])})"
     
     if re.search(at_pattern, model_block):
-        model_block = re.sub(at_pattern, new_at, model_block)
+        # Update existing 'at' with Inches
+        model_block = re.sub(at_pattern, new_at_inch, model_block)
     elif re.search(offset_pattern, model_block):
-        # Replace offset with at (standardize) or keep offset? Standardize to 'at'
-        model_block = re.sub(offset_pattern, new_at, model_block)
+        # Update existing 'offset' with MM
+        model_block = re.sub(offset_pattern, new_offset_mm, model_block)
     else:
-        # Insert at usually before scale or rotate, or at end
-        # Simple append before closing paren
-        model_block = model_block[:-1] + f"\n    {new_at})"
+        # Default Insert:
+        # If file uses (module ...), default to 'at' (Inches).
+        # Fallback to 'at' (Inches)
+        model_block = model_block[:-1] + f"\n    {new_at_inch})"
         
     # Handle Rotate
     rotate_pattern = r'\(rotate\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'

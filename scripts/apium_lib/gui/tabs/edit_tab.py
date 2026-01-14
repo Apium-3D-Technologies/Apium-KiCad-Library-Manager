@@ -37,6 +37,7 @@ class EditTab(QWidget):
         super().__init__(parent)
         self._create_layout()
         self._setup_connections()
+        self.unit_mode = "mm" # "mm" or "inch"
         self._clear_form()
 
     def _create_layout(self):
@@ -236,19 +237,19 @@ class EditTab(QWidget):
         
         # Unit Conversion Tools (Moved to top per request)
         conv_layout = QHBoxLayout()
-        self.btn_to_mm = QPushButton("Convert Inch -> mm")
-        self.btn_to_inch = QPushButton("Convert mm -> Inch")
-        self.btn_to_mm.setToolTip("Multiply current Offset values by 25.4")
-        self.btn_to_inch.setToolTip("Divide current Offset values by 25.4")
-        self.btn_to_mm.setEnabled(False)
-        self.btn_to_inch.setEnabled(False)
-        conv_layout.addWidget(self.btn_to_mm)
-        conv_layout.addWidget(self.btn_to_inch)
-        tools_label = QLabel("Tools:")
+        self.btn_use_mm = QPushButton("Use mm")
+        self.btn_use_inch = QPushButton("Use Inch")
+        self.btn_use_mm.setToolTip("Switch display and editing to Millimeters")
+        self.btn_use_inch.setToolTip("Switch display and editing to Inches")
+        self.btn_use_mm.setEnabled(False) # Default active
+        self.btn_use_inch.setEnabled(True)
+        conv_layout.addWidget(self.btn_use_mm)
+        conv_layout.addWidget(self.btn_use_inch)
+        tools_label = QLabel("Unit Mode:")
         tools_label.setStyleSheet("font-weight: bold;")
         t_layout.addRow(tools_label, conv_layout)
 
-        def make_xyz_spins():
+        def make_xyz_spins(suffix=""):
             spins = []
             container_layout = QHBoxLayout()
             container_layout.setContentsMargins(0, 0, 0, 0)
@@ -268,6 +269,7 @@ class EditTab(QWidget):
                 s.setRange(-1000.0, 1000.0)
                 s.setSingleStep(0.1)
                 s.setDecimals(4)
+                s.setSuffix(suffix)
                 
                 group_layout.addWidget(l)
                 group_layout.addWidget(s)
@@ -281,8 +283,8 @@ class EditTab(QWidget):
                    
             return container_layout, spins
             
-        off_layout, self.off_spins = make_xyz_spins()
-        rot_layout, self.rot_spins = make_xyz_spins()
+        off_layout, self.off_spins = make_xyz_spins(" mm")
+        rot_layout, self.rot_spins = make_xyz_spins(" °")
         
         l_off = QLabel("Offset (mm):")
         l_off.setStyleSheet("font-weight: bold;")
@@ -336,8 +338,8 @@ class EditTab(QWidget):
         self.fetch_ds_btn.clicked.connect(lambda: self._fetch_part_data("datasheet"))
         self.save_btn.clicked.connect(self._save_changes)
         
-        self.btn_to_mm.clicked.connect(lambda: self._convert_units(25.4))
-        self.btn_to_inch.clicked.connect(lambda: self._convert_units(1/25.4))
+        self.btn_use_mm.clicked.connect(lambda: self._set_unit_mode("mm"))
+        self.btn_use_inch.clicked.connect(lambda: self._set_unit_mode("inch"))
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
         self.remap_btn.clicked.connect(self._show_remapping_dialog)
@@ -536,8 +538,8 @@ class EditTab(QWidget):
         self.add_unit_btn.setEnabled(False)
         self.fetch_mfr_btn.setEnabled(False)
         self.remap_btn.setEnabled(False)
-        self.btn_to_mm.setEnabled(False)
-        self.btn_to_inch.setEnabled(False)
+        self.btn_use_mm.setEnabled(False)
+        self.btn_use_inch.setEnabled(False)
         
         self.btn_ref_sym.setEnabled(False)
         self.btn_ref_fp.setEnabled(False)
@@ -585,9 +587,30 @@ class EditTab(QWidget):
         footprint = props.get("Footprint", "")
         if footprint:
             transform = get_3d_model_transform(footprint)
+            
+            # Detect Native Unit and Set Mode
+            native_unit = transform.get("native_unit", "mm")
+            # Set mode WITHOUT converting initial values (we load them RAW from transform which defaults to MM unless we change it)
+            # Actually get_3d_model_transform returns MM always now.
+            # So if native is inch, we should SET mode to inch, which will CONVERT MM -> INCH for display.
+            # BUT we must set the MM values into spins FIRST, then call set_mode to convert?
+            # OR we set mode first (which updates labels), then set values (and convert ourselves if needed)?
+            # Best way: Set values in MM (since transform returns MM), then use set_units("inch") to convert them if file is native inch.
+            # But set_units("inch") converts CURRENT spin values. So:
+            
+            # 1. Ensure we are in MM mode so setValue handles them as MM? No, spinboxes are dumb.
+            #    We should set mode to "mm" (reset state), convert, populate, then switch if needed.
+            
+            self._set_unit_mode("mm", convert_values=False) # Reset to known state (MM suffixes)
+            
             self.off_spins[0].setValue(transform.get("x", 0))
             self.off_spins[1].setValue(transform.get("y", 0))
             self.off_spins[2].setValue(transform.get("z", 0))
+            
+            if native_unit == "inch":
+                self._set_unit_mode("inch", convert_values=True)
+            
+            self.rot_spins[0].setValue(transform.get("rot_x", 0))
             
             self.rot_spins[0].setValue(transform.get("rot_x", 0))
             self.rot_spins[1].setValue(transform.get("rot_y", 0))
@@ -605,8 +628,8 @@ class EditTab(QWidget):
         self.fetch_pkg_btn.setEnabled(True)
         self.fetch_ds_btn.setEnabled(True)
         self.remap_btn.setEnabled(True)
-        self.btn_to_mm.setEnabled(True)
-        self.btn_to_inch.setEnabled(True)
+        self.btn_use_mm.setEnabled(self.unit_mode == "inch")
+        self.btn_use_inch.setEnabled(self.unit_mode == "mm")
         
         self.edit_jlc.setEnabled(True) # Enable JLC
         for s in self.off_spins: s.setEnabled(True)
@@ -706,7 +729,29 @@ class EditTab(QWidget):
             old_val = spin.value()
             new_val = old_val * factor
             spin.setValue(new_val)
-        self.status_label.setText(f"Converted offsets by factor {factor:.4f}")
+            
+    def _set_unit_mode(self, mode, convert_values=True):
+        if mode == self.unit_mode and convert_values:
+            return
+            
+        self.unit_mode = mode
+        
+        # Update Buttons
+        self.btn_use_mm.setEnabled(mode == "inch")
+        self.btn_use_inch.setEnabled(mode == "mm")
+        
+        # Update Suffixes and Convert Values
+        suffix = " mm" if mode == "mm" else " in"
+        factor = 1/25.4 if mode == "inch" else 25.4 # Conversion Factor
+        
+        for s in self.off_spins:
+            s.blockSignals(True) # Prevent triggering change events during internal update
+            if convert_values:
+                # If going to Inch: MM * (1/25.4). If going to MM: Inch * 25.4
+                new_val = s.value() * factor
+                s.setValue(new_val)
+            s.setSuffix(suffix)
+            s.blockSignals(False)
 
     def _save_changes(self):
         item = self.list_widget.currentItem()
@@ -740,10 +785,14 @@ class EditTab(QWidget):
         # 2. Update 3D Transform
         footprint = new_props["Footprint"]
         if footprint:
+            # Ensure we send MM to backend.
+            # If in Inch mode, convert inputs back to MM.
+            scale = 25.4 if self.unit_mode == "inch" else 1.0
+            
             transform = {
-                "x": self.off_spins[0].value(),
-                "y": self.off_spins[1].value(),
-                "z": self.off_spins[2].value(),
+                "x": self.off_spins[0].value() * scale,
+                "y": self.off_spins[1].value() * scale,
+                "z": self.off_spins[2].value() * scale,
                 "rot_x": self.rot_spins[0].value(),
                 "rot_y": self.rot_spins[1].value(),
                 "rot_z": self.rot_spins[2].value(),
