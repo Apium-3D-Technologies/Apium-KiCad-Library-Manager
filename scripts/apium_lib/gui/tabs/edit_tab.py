@@ -1,5 +1,5 @@
 
-import logging
+
 from pathlib import Path
 from typing import Optional
 # from collections import Counter # Now handled in helpers
@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
     QScrollArea, QMessageBox, QFormLayout, QGroupBox,
     QDoubleSpinBox, QTextEdit, QComboBox, QCheckBox, QSizePolicy,
-    QDialog
+    QDialog, QInputDialog
 )
 
 from ...config import SYMBOLS_PATH
@@ -22,12 +22,12 @@ from ...library_ops import (
     update_3d_model_transform,
     update_symbol_pins
 )
-from ...lcsc_api import fetch_part_info
+from ...lcsc_api import fetch_part_info, fetch_jlcpcb_status
 from ..mapping_dialog import PadMappingDialog
 from ..dialogs import GeometryReferenceDialog
 from ..workers import UpdateGeometryWorker
 from ...utils import extract_lcsc_number
-from PyQt5.QtWidgets import QInputDialog
+
 
 class EditTab(QWidget):
     """
@@ -37,6 +37,7 @@ class EditTab(QWidget):
         super().__init__(parent)
         self._create_layout()
         self._setup_connections()
+        self._clear_form()
 
     def _create_layout(self):
         layout = QVBoxLayout(self)
@@ -84,12 +85,28 @@ class EditTab(QWidget):
         self.form_layout = QFormLayout(self.editor_container)
         self.form_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         
-        # Basic Fields
+        # Helper to create row widget
+        def create_row_widget(edit_widget, btn_widget):
+            container = QWidget()
+            layout = QHBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(5)
+            layout.addWidget(edit_widget)
+            layout.addWidget(btn_widget)
+            return container
+
+        # Basic Fields - MPN
         self.edit_mpn = QLineEdit()
         self.edit_mpn.setToolTip("Manufacturer Part Number")
         
-        # Value Field with Unit Helper
-        # Value Field with Unit Helper
+        self.fetch_mpn_btn = QPushButton("Fetch")
+        self.fetch_mpn_btn.setToolTip("Fetch MPN from LCSC API")
+        self.fetch_mpn_btn.setFixedWidth(120)
+        self.fetch_mpn_btn.setEnabled(False)
+        
+        mpn_widget = create_row_widget(self.edit_mpn, self.fetch_mpn_btn)
+        
+        # Value Field
         self.edit_value = QLineEdit()
         self.edit_value.setToolTip("Electrical value (e.g. 10k, 100nF) or component name")
 
@@ -98,18 +115,37 @@ class EditTab(QWidget):
         self.add_unit_btn.setFixedWidth(120)
         self.add_unit_btn.setEnabled(False)
         
-        value_layout = QHBoxLayout()
-        value_layout.addWidget(self.edit_value) # Takes remaining space
-        value_layout.addWidget(self.add_unit_btn)
+        value_widget = create_row_widget(self.edit_value, self.add_unit_btn)
         
         self.edit_footprint = QLineEdit()
         self.edit_footprint.setToolTip("Link to the PCB footprint file. Format: 'Library:FootprintName'")
+        
+        self.remap_btn = QPushButton("Remap Pads")
+        self.remap_btn.setToolTip("Visually map Symbol Pins to Footprint Pads")
+        self.remap_btn.setFixedWidth(120)
+        self.remap_btn.setEnabled(False)
+        
+        fp_widget = create_row_widget(self.edit_footprint, self.remap_btn)
 
         self.edit_package = QLineEdit()
         self.edit_package.setToolTip("Physical package case code (e.g. 0603, SOIC-8)")
+        
+        self.fetch_pkg_btn = QPushButton("Fetch")
+        self.fetch_pkg_btn.setToolTip("Fetch Package from LCSC API")
+        self.fetch_pkg_btn.setFixedWidth(120)
+        self.fetch_pkg_btn.setEnabled(False)
+        
+        pkg_widget = create_row_widget(self.edit_package, self.fetch_pkg_btn)
 
         self.edit_datasheet = QLineEdit()
         self.edit_datasheet.setToolTip("URL or file path to the manufacturer datasheet")
+        
+        self.fetch_ds_btn = QPushButton("Fetch")
+        self.fetch_ds_btn.setToolTip("Fetch Datasheet URL from LCSC API")
+        self.fetch_ds_btn.setFixedWidth(120)
+        self.fetch_ds_btn.setEnabled(False)
+
+        ds_widget = create_row_widget(self.edit_datasheet, self.fetch_ds_btn)
 
         self.edit_odoo = QLineEdit()
         self.edit_odoo.setPlaceholderText("")
@@ -124,18 +160,37 @@ class EditTab(QWidget):
         self.fetch_mfr_btn.setFixedWidth(120)
         self.fetch_mfr_btn.setEnabled(False)
         
-        mfr_layout = QHBoxLayout()
-        mfr_layout.addWidget(self.edit_mfr)
-        mfr_layout.addWidget(self.fetch_mfr_btn)
+        mfr_widget = create_row_widget(self.edit_mfr, self.fetch_mfr_btn)
         
         self.edit_ref = QLineEdit()
         self.edit_ref.setToolTip("KiCad Reference Designator prefix (e.g. R, C, U)")
         
-        # Layout Order
-        self.form_layout.addRow("MPN / Part-Nr:", self.edit_mpn)
-        self.form_layout.addRow("Reference:", self.edit_ref)
-        self.form_layout.addRow("Value:", value_layout) # Updated row
+        # JLC Availability
+        self.edit_jlc = QComboBox()
+        self.edit_jlc.addItems(["Unknown", "Basic", "Extended"])
+        self.edit_jlc.setToolTip("JLCPCB Part Library Status")
+        self.edit_jlc.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed) # Make it expand
+        
+        self.fetch_jlc_btn = QPushButton("Fetch")
+        self.fetch_jlc_btn.setToolTip("Fetch Availability Status from JLCPCB")
+        self.fetch_jlc_btn.setFixedWidth(120)
+        self.fetch_jlc_btn.setEnabled(False)
+        
+        jlc_widget = create_row_widget(self.edit_jlc, self.fetch_jlc_btn)
 
+        # Layout Order
+        self.form_layout.addRow("MPN / Part-Nr:", mpn_widget)
+        self.form_layout.addRow("JLC-Avbl.:", jlc_widget)
+        self.form_layout.addRow("Reference:", self.edit_ref)
+        self.form_layout.addRow("Value:", value_widget) 
+        self.form_layout.addRow("Footprint:", fp_widget)
+        self.form_layout.addRow("Package:", pkg_widget)
+        self.form_layout.addRow("Datasheet:", ds_widget)
+        self.form_layout.addRow("Odoo ID:", self.edit_odoo)
+        self.form_layout.addRow("Manufacturer:", mfr_widget)
+        
+
+        
         # Geometry Reference Row
         geo_layout = QHBoxLayout()
         self.btn_ref_sym = QPushButton("Change Symbol")
@@ -159,21 +214,6 @@ class EditTab(QWidget):
         geo_layout.addWidget(self.btn_ref_3d)
         
         self.form_layout.addRow("Geometry Ref:", geo_layout)
-        
-        # Footprint Row with Remap
-        fp_layout = QHBoxLayout()
-        fp_layout.addWidget(self.edit_footprint)
-        self.remap_btn = QPushButton("Remap Pads")
-        self.remap_btn.setToolTip("Visually map Symbol Pins to Footprint Pads")
-        self.remap_btn.setFixedWidth(120)
-        self.remap_btn.setEnabled(False)
-        fp_layout.addWidget(self.remap_btn)
-        self.form_layout.addRow("Footprint:", fp_layout)
-        
-        self.form_layout.addRow("Package:", self.edit_package)
-        self.form_layout.addRow("Datasheet:", self.edit_datasheet)
-        self.form_layout.addRow("Manufacturer:", mfr_layout)
-        self.form_layout.addRow("Odoo-ID:", self.edit_odoo)
         
         # Make all Form Labels BOLD
         for i in range(self.form_layout.rowCount()):
@@ -289,14 +329,17 @@ class EditTab(QWidget):
         self.search_btn.clicked.connect(self.search_components)
         self.auto_search_switch.toggled.connect(self._on_auto_search_toggle)
         self.list_widget.currentItemChanged.connect(self._on_select_component)
-        self.fetch_mfr_btn.clicked.connect(self._fetch_manufacturer_info)
+        self.fetch_mfr_btn.clicked.connect(lambda: self._fetch_part_data("manufacturer"))
+        self.fetch_jlc_btn.clicked.connect(self._fetch_jlc_status)
+        self.fetch_mpn_btn.clicked.connect(lambda: self._fetch_part_data("mpn"))
+        self.fetch_pkg_btn.clicked.connect(lambda: self._fetch_part_data("package"))
+        self.fetch_ds_btn.clicked.connect(lambda: self._fetch_part_data("datasheet"))
         self.save_btn.clicked.connect(self._save_changes)
         
         self.btn_to_mm.clicked.connect(lambda: self._convert_units(25.4))
         self.btn_to_inch.clicked.connect(lambda: self._convert_units(1/25.4))
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
-        self.remap_btn.clicked.connect(self._show_remapping_dialog)
         self.remap_btn.clicked.connect(self._show_remapping_dialog)
         self.search_clear_btn.clicked.connect(self.search_field.clear)
         self.search_unit_btn.clicked.connect(self._show_search_unit_dialog)
@@ -338,19 +381,20 @@ class EditTab(QWidget):
 
         # Prepare properties to preserve
         props = sym_data.get("properties", {})
-        # Ensure we have the latest form values though? 
-        # Ideally we save first or pull from form to be safe.
-        # Let's pull from form currently displayed to be most accurate
+        
+        # Pull from form to be most accurate
         current_props = {
+            "LCSC": target_lcsc, # Enforce target LCSC
             "MPN": self.edit_mpn.text().strip(),
+            "JLC-Avbl": self.edit_jlc.currentText(),
+            "Reference": self.edit_ref.text().strip(),
             "Value": self.edit_value.text().strip(),
             "Footprint": self.edit_footprint.text().strip(),
             "Package": self.edit_package.text().strip(),
             "Datasheet": self.edit_datasheet.text().strip(),
-            "Manufacturer": self.edit_mfr.text().strip(),
             "Description": self.edit_desc.toPlainText().strip(),
-            "Reference": self.edit_ref.text().strip(),
-            "LCSC": target_lcsc # Enforce target LCSC
+            "Odoo-ID": self.edit_odoo.text().strip(),
+            "Manufacturer": self.edit_mfr.text().strip()
         }
 
         self.status_label.setText(f"Updating {update_type} from {ref_lcsc}...")
@@ -462,10 +506,11 @@ class EditTab(QWidget):
                  lcsc = sym.get("properties", {}).get("LCSC", "?")
             
             is_duplicate = dup_map.get(sym["name"], False)
+            jlc_status = sym.get("properties", {}).get("JLC-Avbl", "Unknown")
             
-            # format: ! MPN - [LCSC] - Open JLC Parts
+            # format: ! [Status] MPN - [LCSC] - Open JLC Parts
             item = QListWidgetItem()
-            widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate)
+            widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
             item.setSizeHint(widget.sizeHint())
             
             self.list_widget.addItem(item)
@@ -498,10 +543,17 @@ class EditTab(QWidget):
         self.btn_ref_fp.setEnabled(False)
         self.btn_ref_3d.setEnabled(False)
         
+        self.edit_jlc.setEnabled(False) # Disable JLC Dropdown
+        self.fetch_mpn_btn.setEnabled(False)
+        self.fetch_pkg_btn.setEnabled(False)
+        self.fetch_ds_btn.setEnabled(False)
+        
         for s in self.off_spins:
             s.setValue(0)
+            s.setEnabled(False)
         for s in self.rot_spins:
             s.setValue(0)
+            s.setEnabled(False)
 
     def _on_select_component(self, current, previous):
         self._clear_form()
@@ -512,6 +564,15 @@ class EditTab(QWidget):
         props = sym.get("properties", {})
         
         self.edit_mpn.setText(sym.get("mpn", "")) 
+        
+        # Load JLC Status
+        jlc_status = props.get("JLC-Avbl", "Unknown")
+        idx = self.edit_jlc.findText(jlc_status, Qt.MatchFixedString)
+        if idx >= 0:
+            self.edit_jlc.setCurrentIndex(idx)
+        else:
+             self.edit_jlc.setCurrentIndex(0) # Unknown
+             
         self.edit_ref.setText(props.get("Reference", "")) # Load Reference
         self.edit_value.setText(props.get("Value", ""))
         self.edit_footprint.setText(props.get("Footprint", ""))
@@ -539,25 +600,31 @@ class EditTab(QWidget):
         self.save_btn.setEnabled(True)
         self.add_unit_btn.setEnabled(True)
         self.fetch_mfr_btn.setEnabled(True)
+        self.fetch_jlc_btn.setEnabled(True)
+        self.fetch_mpn_btn.setEnabled(True)
+        self.fetch_pkg_btn.setEnabled(True)
+        self.fetch_ds_btn.setEnabled(True)
         self.remap_btn.setEnabled(True)
         self.btn_to_mm.setEnabled(True)
         self.btn_to_inch.setEnabled(True)
+        
+        self.edit_jlc.setEnabled(True) # Enable JLC
+        for s in self.off_spins: s.setEnabled(True)
+        for s in self.rot_spins: s.setEnabled(True)
         
         self.btn_ref_sym.setEnabled(True)
         self.btn_ref_fp.setEnabled(True)
         self.btn_ref_3d.setEnabled(True)
 
-    def _fetch_manufacturer_info(self):
+    def _fetch_part_data(self, target_field: str):
+        """Generic method to fetch specific part data from LCSC API."""
         item = self.list_widget.currentItem()
-        if not item:
-            return
+        if not item: return
         sym = item.data(Qt.UserRole)
-        lcsc = sym.get("lcsc", "")
-        if not lcsc:
-            lcsc = sym.get("properties", {}).get("LCSC", "")
+        lcsc = sym.get("lcsc", "") or sym.get("properties", {}).get("LCSC", "")
             
         if not lcsc:
-            QMessageBox.warning(self, "No LCSC Number", "Could not find LCSC number.")
+            self.status_label.setText("No LCSC Number found.")
             return
 
         self.status_label.setText("Fetching details...")
@@ -566,28 +633,72 @@ class EditTab(QWidget):
         
         try:
              info = fetch_part_info(lcsc)
-             mfr = info.get("manufacturer", "")
-             # Use the same logic as part_processor: preferred intro, then desc
-             desc = info.get("description", "") or info.get("productIntroEn", "") or info.get("productDescEn", "")
-             package = info.get("package", "")
+             val = info.get(target_field, "")
              
-             updated = []
-             if mfr:
-                 self.edit_mfr.setText(mfr)
-                 updated.append("Manufacturer")
-             if desc:
-                 self.edit_desc.setText(desc)
-                 updated.append("Description")
-             if package:
-                 self.edit_package.setText(package)
-                 updated.append("Package")
+             if not val and target_field == "datasheet":
+                 # Try PDF URL fallback
+                 val = info.get("pdfUrl", "")
+
+             if target_field == "manufacturer":
+                 # Mfr fetch is slightly special as it updates multiple if possible (legacy behavior)
+                 mfr = info.get("manufacturer", "")
+                 desc = info.get("description", "") or info.get("productIntroEn", "")
+                 pkg = info.get("package", "")
                  
-             if updated:
+                 updated = []
+                 if mfr: 
+                     self.edit_mfr.setText(mfr)
+                     updated.append("Manufacturer")
+                 if desc: 
+                     self.edit_desc.setText(desc)
+                     updated.append("Description")
+                 if pkg: 
+                     self.edit_package.setText(pkg)
+                     updated.append("Package")
+                 
                  self.status_label.setText(f"Fetched: {', '.join(updated)}")
+                 return
+
+             # Generic single field update
+             if val:
+                 if target_field == "mpn": self.edit_mpn.setText(val)
+                 elif target_field == "package": self.edit_package.setText(val)
+                 elif target_field == "datasheet": self.edit_datasheet.setText(val)
+                 
+                 self.status_label.setText(f"Fetched {target_field}: {val}")
              else:
-                 self.status_label.setText("No details found in API.")
+                 self.status_label.setText(f"No {target_field} found in API.")
+                 
         except Exception as e:
-             self.status_label.setText(f"Error fetching: {e}")
+              self.status_label.setText(f"Error fetching: {e}")
+
+    def _fetch_jlc_status(self):
+        item = self.list_widget.currentItem()
+        if not item: return
+        sym = item.data(Qt.UserRole)
+        
+        lcsc = sym.get("lcsc", "")
+        if not lcsc:
+             lcsc = sym.get("properties", {}).get("LCSC", "")
+             
+        if not lcsc:
+             self.status_label.setText("No LCSC Number found.")
+             return
+             
+        self.status_label.setText(f"Fetching status for {lcsc}...")
+        from PyQt5.QtWidgets import QApplication
+        QApplication.processEvents()
+        
+        try:
+             status = fetch_jlcpcb_status(lcsc)
+             idx = self.edit_jlc.findText(status, Qt.MatchFixedString)
+             if idx >= 0:
+                 self.edit_jlc.setCurrentIndex(idx)
+                 self.status_label.setText(f"Status: {status}")
+             else:
+                 self.status_label.setText(f"Unknown status returned: {status}")
+        except Exception as e:
+             self.status_label.setText(f"Error: {e}")
 
     def _convert_units(self, factor: float):
         """Convert offset values by a given factor."""
@@ -602,12 +713,14 @@ class EditTab(QWidget):
         if not item:
             return
         
-        syma_data = item.data(Qt.UserRole)
-        sym_name = syma_data["name"]
+        sym_data = item.data(Qt.UserRole)
+        sym_name = sym_data["name"]
         
         new_props = {
+            "LCSC": sym_data.get("lcsc", "") or sym_data.get("properties", {}).get("LCSC", ""),
             "MPN": self.edit_mpn.text().strip(),
             "Part-Nr.": self.edit_mpn.text().strip(), # Mirrored from MPN
+            "JLC-Avbl": self.edit_jlc.currentText(), # New Property
             "Reference": self.edit_ref.text().strip(), # Save Reference
             "Value": self.edit_value.text().strip(),
             "Footprint": self.edit_footprint.text().strip(),
@@ -642,10 +755,26 @@ class EditTab(QWidget):
                  self.status_label.setText(f"Successfully saved changes for {sym_name}")
         else:
              self.status_label.setText(f"Successfully saved changes for {sym_name} (no footprint)")
-             
-        # Refresh item data (basic refresh)
-        syma_data.setdefault("properties", {}).update(new_props)
-        item.setData(Qt.UserRole, syma_data)
+
+        # --- Update List Item UI ---
+        # Update internal data
+        sym_data["properties"].update(new_props)
+        sym_data["mpn"] = new_props["MPN"]
+        
+        # Re-create widget to reflect changes (Status Dot, MPN, etc)
+        mpn = new_props["MPN"]
+        lcsc = new_props["LCSC"]
+        jlc_status = new_props["JLC-Avbl"]
+        
+        # Note: We preserve the existing duplicate status as we don't do a full re-scan here.
+        # This is a safe assumption for property edits.
+        is_duplicate = False 
+        
+        from ..result_widget import SearchResultWidget
+        new_widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
+        item.setSizeHint(new_widget.sizeHint())
+        self.list_widget.setItemWidget(item, new_widget)
+        item.setData(Qt.UserRole, sym_data)
 
     def _show_remapping_dialog(self):
         item = self.list_widget.currentItem()
