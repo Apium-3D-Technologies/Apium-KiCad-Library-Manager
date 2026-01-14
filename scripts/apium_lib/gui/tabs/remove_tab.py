@@ -1,14 +1,12 @@
 
-import logging
+
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
-    QLineEdit, QPushButton, QListWidget, QListWidgetItem,
     QCheckBox, QScrollArea, QDialog, QSizePolicy
 )
-# from collections import Counter # Now handled in helpers
 
 from ...config import SYMBOLS_PATH
 from ...library_ops import (
@@ -161,9 +159,10 @@ class RemoveTab(QWidget):
             mpn = sym['name']
             
             is_duplicate = dup_map.get(sym["name"], False)
+            jlc_status = sym.get("properties", {}).get("JLC-Avbl", "Unknown")
             
             item = QListWidgetItem()
-            widget = SearchResultWidget(mpn, lcsc_disp, item, self.list_widget, is_duplicate=is_duplicate)
+            widget = SearchResultWidget(mpn, lcsc_disp, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
             item.setSizeHint(widget.sizeHint())
             
             self.list_widget.addItem(item)
