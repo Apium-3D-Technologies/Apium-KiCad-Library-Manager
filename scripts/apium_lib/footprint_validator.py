@@ -35,14 +35,15 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         data_uuid = resp_uuid.json()
         if not data_uuid.get("success"):
             result["valid"] = False
-            result["warning"] = "EasyEDA API returned error (Part not found?)"
+            # Clearer message to indicate missing models
+            result["warning"] = "No Symbol/Footprint/3D Model found for this part."
             return result
             
         # The result is a list. Usually the last item is the footprint?
         # JLC2KiCadLib uses: footprint_component_uuid = data["result"][-1]["component_uuid"]
         if not data_uuid.get("result"):
             result["valid"] = False
-            result["warning"] = "No EasyEDA Footprint/Symbol found."
+            result["warning"] = "Part exists but has no Symbol/Footprint data."
             return result
             
         footprint_uuid = data_uuid["result"][-1].get("component_uuid")
