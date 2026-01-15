@@ -36,11 +36,24 @@ def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
         # Find end of symbol block (balanced parens)
         parens = 1
         i = name_end + 1
+        in_quote = False
+        escaped = False
+        
         while i < len(content) and parens > 0:
-            if content[i] == "(":
-                parens += 1
-            elif content[i] == ")":
-                parens -= 1
+            char = content[i]
+            if char == '"' and not escaped:
+                in_quote = not in_quote
+            elif not in_quote:
+                if char == "(":
+                    parens += 1
+                elif char == ")":
+                    parens -= 1
+            
+            if char == "\\" and not escaped:
+                escaped = True
+            else:
+                escaped = False
+            
             i += 1
         block = content[start:i]
         idx = i
@@ -108,7 +121,6 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
     while True:
         start = content.find('(symbol "', current_pos)
         if start == -1:
-            new_content += content[current_pos:]
             break
             
         pre_symbol_chunk = content[current_pos:start]
@@ -119,11 +131,24 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
         
         parens = 1
         i = name_end + 1
+        in_quote = False
+        escaped = False
+        
         while i < len(content) and parens > 0:
-            if content[i] == "(":
-                parens += 1
-            elif content[i] == ")":
-                parens -= 1
+            char = content[i]
+            if char == '"' and not escaped:
+                in_quote = not in_quote
+            elif not in_quote:
+                if char == "(":
+                    parens += 1
+                elif char == ")":
+                    parens -= 1
+            
+            if char == "\\" and not escaped:
+                escaped = True
+            else:
+                escaped = False
+                
             i += 1
             
         if name == symbol_name:
@@ -151,7 +176,102 @@ def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
         logging.error("Resulting file would be invalid or empty. Aborting write.")
         return False
         
+    if removed:
+        # Verify
+        if not validate_library_format(lib_path):
+             logging.error("CRITICAL: Library corruption detected after remove! Restoring backup.")
+             shutil.copy(backup_path, str(lib_path))
+             return False
+             
     return removed
+
+def validate_library_format(lib_path: Path) -> bool:
+    """
+    Validate that the library file has balanced parentheses and ends with a closing parenthesis.
+    Also checks for the required (kicad_symbol_lib header.
+    """
+    try:
+        content = lib_path.read_text(encoding="utf-8")
+        if not content.strip():
+            return False
+            
+        if not content.startswith("(kicad_symbol_lib"):
+            logging.error("Validation Failed: Missing (kicad_symbol_lib header")
+            return False
+            
+        balance = 0
+        in_quote = False
+        escaped = False
+        
+        for char in content:
+            if char == '"' and not escaped:
+                in_quote = not in_quote
+            elif not in_quote:
+                if char == "(":
+                    balance += 1
+                elif char == ")":
+                    balance -= 1
+            
+            if char == "\\" and not escaped:
+                escaped = True
+            else:
+                escaped = False
+                
+            if balance < 0:
+                logging.error("Validation Failed: Parentheses imbalance (negative)")
+                return False
+                
+        if balance != 0:
+            logging.error(f"Validation Failed: Parentheses imbalance (final balance: {balance})")
+            return False
+            
+        if not content.rstrip().endswith(")"):
+            logging.error("Validation Failed: File does not end with ')'")
+            return False
+            
+        return True
+    except Exception as e:
+        logging.error(f"Validation Error: {e}")
+        return False
+
+def extract_symbol_block(content: str) -> Optional[str]:
+    """
+    Safely extract the first (symbol ...) block from content using parenthesis counting.
+    """
+    start = content.find('(symbol "')
+    if start == -1:
+        return None
+
+    parens = 0
+    in_block = False
+    in_quote = False
+    escaped = False
+    
+    for i, char in enumerate(content):
+        if i < start:
+            continue
+            
+        if char == '"' and not escaped:
+            in_quote = not in_quote
+            
+        if not in_quote:
+            if char == "(":
+                parens += 1
+                in_block = True
+            elif char == ")":
+                parens -= 1
+        
+        if char == "\\" and not escaped:
+            escaped = True
+        else:
+            escaped = False
+            
+        if in_block and parens == 0:
+            return content[start:i+1] # Include the closing paren
+            
+    return None
+
+
 
 def merge_symbol_into_library(
     symbol_file: Path,
@@ -177,20 +297,26 @@ def merge_symbol_into_library(
 
     source_content = symbol_file.read_text(encoding="utf-8")
 
-    # Extract the symbol content
-    symbol_match = re.search(
-        r'(\(symbol\s+)"([^"]+)"(.*?\n\s*\)\s*)\n\s*\)\s*$', source_content, re.DOTALL
-    )
+    # Extract the symbol content SAFELY
+    original_symbol_block = extract_symbol_block(source_content)
 
-    if not symbol_match:
+    if not original_symbol_block:
         logging.warning(f"  Warning: Could not parse symbol content from {symbol_file}")
         return False
 
     # Build the renamed symbol
-    symbol_content = f'{symbol_match.group(1)}"{new_name}"{symbol_match.group(3)}'
+    # We need to find where the name is to replace it.
+    # (symbol "NAME" ...
+    symbol_match = re.search(r'^\(symbol\s+"([^"]+)"', original_symbol_block)
+    if not symbol_match:
+         logging.warning("  Warning: Could not find symbol name in block")
+         return False
+         
+    old_name = symbol_match.group(1)
+    # Replace the name in the header
+    symbol_content = original_symbol_block.replace(f'(symbol "{old_name}"', f'(symbol "{new_name}"', 1)
 
     # Replace internal references to the old name with the new name
-    old_name = symbol_match.group(2)
     symbol_content = symbol_content.replace(f'"{old_name}_', f'"{new_name}_')
 
     # Update footprint reference if provided
@@ -305,6 +431,14 @@ def merge_symbol_into_library(
     )
 
     target_lib.write_text(new_content, encoding="utf-8")
+    
+    # Verify Integrity
+    if not validate_library_format(target_lib):
+        logging.error("CRITICAL: Library corruption detected after merge! Restoring backup.")
+        if backup_lib.exists():
+            shutil.copy(str(backup_lib), str(target_lib))
+        return False
+        
     return True
 
 def check_footprint_pads(source_dir: Path) -> bool:
@@ -555,6 +689,15 @@ def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[
         pass
         
     lib_path.write_text(new_content, encoding="utf-8")
+    
+    # Verify Integrity
+    if not validate_library_format(lib_path):
+        logging.error("CRITICAL: Library corruption detected after update! Restoring backup.")
+        backup = str(lib_path) + ".bak"
+        if Path(backup).exists():
+             shutil.copy(backup, str(lib_path))
+        return False
+        
     return True
 
 def get_footprint_filename(footprint_name: str) -> Optional[Path]:
