@@ -7,6 +7,32 @@ from typing import List, Dict, Optional
 
 from .config import FOOTPRINT_LIB_NAME, FOOTPRINTS_PATH, MODELS_PATH
 
+
+def sanitize_value(value: Optional[str]) -> str:
+    """
+    Sanitize value to be safe for KiCad S-expressions.
+    - \n, \r -> space
+    - " -> '
+    - ( -> [
+    - ) -> ]
+    """
+    if not value:
+        return ""
+    
+    # Ensure string
+    val_str = str(value)
+    
+    # 1. Newlines to space
+    val_str = val_str.replace("\n", " ").replace("\r", "")
+    
+    # 2. Parens to Brackets (Requested by User)
+    val_str = val_str.replace("(", "[").replace(")", "]")
+    
+    # 3. Double Quotes to Single Quotes
+    val_str = val_str.replace('"', "'")
+    
+    return val_str
+
 def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
     """
     Parse a KiCad symbol library file (.kicad_sym) and extract symbol information.
@@ -329,6 +355,7 @@ def merge_symbol_into_library(
 
     # Update Value property if provided
     if value_override:
+        value_override = sanitize_value(value_override)
         # Use regex to replace Value property.
         # NOTE: Using double escaping for regex in f-string to avoid warnings
         symbol_content = re.sub(
@@ -339,6 +366,7 @@ def merge_symbol_into_library(
 
     # Insert helper
     def insert_property(content, name, value):
+        value = sanitize_value(value)
         new_prop = f'    (property "{name}" "{value}" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27)) hide))\n'
         first_newline = content.find('\n')
         if first_newline != -1:
@@ -628,6 +656,7 @@ def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[
     
     # First, handle updates to EXISTING properties using regex (safer for values)
     for prop_name, prop_value in properties.items():
+        prop_value = sanitize_value(prop_value)
         # strict regex for existing property start
         prop_start_pattern = re.compile(rf'(\(property\s+"{re.escape(prop_name)}"\s+)"([^"]*)"')
         
@@ -895,7 +924,7 @@ def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, 
         
         # 1. Update Number
         if current_num in pin_mapping:
-            new_num = pin_mapping[current_num]
+            new_num = sanitize_value(pin_mapping[current_num])
             if new_num != current_num:
                 # Replace ONLY the number field in this chunk
                 # Be careful not to replace other things.
@@ -910,7 +939,7 @@ def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, 
         
         # 2. Update Name
         if name_mapping and current_num in name_mapping:
-            new_name = name_mapping[current_num]
+            new_name = sanitize_value(name_mapping[current_num])
             # Find current name
             name_match = re.search(r'\(name\s+"([^"]+)"', pin_chunk)
             if name_match:
