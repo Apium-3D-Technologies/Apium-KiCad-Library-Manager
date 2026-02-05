@@ -25,7 +25,8 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         # Step 1: Get Component UUID
         # API: https://easyeda.com/api/products/{lcsc_number}/svgs
         url_uuid = f"https://easyeda.com/api/products/{lcsc_number}/svgs"
-        resp_uuid = requests.get(url_uuid, timeout=5)
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"}
+        resp_uuid = requests.get(url_uuid, headers=headers, timeout=5)
         
         if resp_uuid.status_code != 200:
             result["valid"] = False
@@ -55,7 +56,7 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         # Step 2: Get Footprint Data
         # API: https://easyeda.com/api/components/{uuid}
         url_fp = f"https://easyeda.com/api/components/{footprint_uuid}"
-        resp_fp = requests.get(url_fp, timeout=5)
+        resp_fp = requests.get(url_fp, headers=headers, timeout=5)
         
         if resp_fp.status_code != 200:
             logging.warning(f"Validation: Failed to fetch footprint data for {footprint_uuid}")
