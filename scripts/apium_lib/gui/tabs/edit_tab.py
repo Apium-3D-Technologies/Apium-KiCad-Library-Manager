@@ -606,10 +606,7 @@ class EditTab(QWidget):
             self.off_spins[0].setValue(transform.get("x", 0))
             self.off_spins[1].setValue(transform.get("y", 0))
             self.off_spins[2].setValue(transform.get("z", 0))
-            
-            if native_unit == "inch":
-                self._set_unit_mode("inch", convert_values=True)
-            
+        
             self.rot_spins[0].setValue(transform.get("rot_x", 0))
             
             self.rot_spins[0].setValue(transform.get("rot_x", 0))
