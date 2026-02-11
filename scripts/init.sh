@@ -36,7 +36,8 @@ fi
 echo "Activating venv and installing dependencies..."
 if [ -f "venv/bin/activate" ]; then
     source venv/bin/activate
-    pip install -r requirements.txt
+    python3 -m pip install --upgrade pip
+    python3 -m pip install -r requirements.txt
     if [ $? -ne 0 ]; then
         echo "Error installing dependencies."
         exit 1
