@@ -70,7 +70,7 @@ class AddPartWorker(QThread):
         self.ref_sources = ref_sources or {}
         self.reference = reference
         self.jlc_status = jlc_status
-        self.temp_dir = Path(os.getenv("TEMP")) / "apium_kicad_import"
+        self.temp_dir = TEMP_DIR / "apium_kicad_import"
 
     def run(self):
         # Configure logging to emit signals
@@ -115,7 +115,7 @@ class UpdateGeometryWorker(QThread):
         self.ref_lcsc = ref_lcsc
         self.update_type = update_type
         self.current_properties = current_properties
-        self.temp_dir = Path(os.getenv("TEMP")) / "apium_kicad_update"
+        self.temp_dir = TEMP_DIR / "apium_kicad_update"
 
     def run(self):
         handler = SignalLogHandler(self.log_message)

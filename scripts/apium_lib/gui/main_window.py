@@ -1,6 +1,7 @@
 
 import logging
 from pathlib import Path
+import sys
 
 from PyQt5.QtGui import QIcon
 from PyQt5.QtCore import Qt
@@ -80,11 +81,14 @@ class ApiumLibraryManager(QMainWindow):
         if is_dark:
             # Dark Grey Background Theme
             # Colors: Bg=#2b2b2b, Fg=#ffffff, InputBg=#3a3a3a, Accent=#4a90e2 (optional, keeping it simple)
+            # Determine font based on platform
+            font_family = '.AppleSystemUIFont' if sys.platform == 'darwin' else '"Segoe UI", "Century Gothic", sans-serif'
+            
             style = """
             QWidget {
                 background-color: #2b2b2b;
                 color: #e0e0e0;
-                font-family: "Segoe UI", "Century Gothic", sans-serif;
+                font-family: FONT_FAMILY_PLACEHOLDER;
             }
             QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {
                 background-color: #3a3a3a;
@@ -178,14 +182,18 @@ class ApiumLibraryManager(QMainWindow):
                 height: 0px;
             }
             """
+            style = style.replace("FONT_FAMILY_PLACEHOLDER", font_family)
             app.setStyleSheet(style)
         else:
             # Light Mode (Modern Reset)
+            # Determine font based on platform
+            font_family = '.AppleSystemUIFont' if sys.platform == 'darwin' else '"Segoe UI", "Century Gothic", sans-serif'
+
             style = """
             QWidget {
                 background-color: #f0f0f0;
                 color: #000000;
-                font-family: "Segoe UI", "Century Gothic", sans-serif;
+                font-family: FONT_FAMILY_PLACEHOLDER;
             }
             QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {
                 background-color: #ffffff;
@@ -248,6 +256,7 @@ class ApiumLibraryManager(QMainWindow):
                 color: #333333;
             }
             """
+            style = style.replace("FONT_FAMILY_PLACEHOLDER", font_family)
             app.setStyleSheet(style)
 
     def _on_tab_changed(self, idx):
