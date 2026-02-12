@@ -28,10 +28,70 @@ def sanitize_value(value: Optional[str]) -> str:
     # 2. Parens to Brackets (Requested by User)
     val_str = val_str.replace("(", "[").replace(")", "]")
     
-    # 3. Double Quotes to Single Quotes
     val_str = val_str.replace('"', "'")
     
     return val_str
+
+def generate_search_value(value: str) -> str:
+    """
+    Generate a search-friendly string from a component value.
+    Example: "10kΩ" -> "10kOhm 10kO"
+             "4.7µF" -> "4.7uFarad 4.7uF"
+             "10nH"  -> "10nHenry 10nH"
+    """
+    if not value:
+        return ""
+        
+    val = str(value).strip()
+    terms = set()
+    
+    # 1. Basic Replacements
+    # Ω -> Ohm, O
+    if "Ω" in val:
+        terms.add(val.replace("Ω", "Ohm"))
+        terms.add(val.replace("Ω", "O"))
+    elif "Ohm" in val:
+        terms.add(val)
+        terms.add(val.replace("Ohm", "O"))
+        
+    # µ -> u
+    if "µ" in val:
+        base_u = val.replace("µ", "u")
+        terms.add(base_u)
+        # Verify if we need to add other expansions from this u-base
+        val = base_u # Continue processing with 'u' version
+    
+    # 2. Unit Expansions (F -> Farad, H -> Henry)
+    # We look for patterns like <Number><Prefix><Unit> or <Number><Unit>
+    # Common prefixes: p, n, u, m, k, M, G... but usually for F/H it's p, n, u, m.
+    
+    # Check for Farad
+    if val.endswith("F") and not val.endswith("Farad"):
+        # e.g. 10uF, 100nF, 4.7pF
+        # We want to add "10uFarad"
+        terms.add(val) # Add the short version (e.g. 10uF)
+        terms.add(val.replace("F", "Farad"))
+    elif val.endswith("Farad"):
+        terms.add(val.replace("Farad", "F"))
+        terms.add(val)
+
+    # Check for Henry
+    if val.endswith("H") and not val.endswith("Henry"):
+        terms.add(val)
+        terms.add(val.replace("H", "Henry"))
+    elif val.endswith("Henry"):
+        terms.add(val.replace("Henry", "H"))
+        terms.add(val)
+        
+    # If no special handling triggered, add original (sanitized)
+    sanitized = sanitize_value(value)
+    terms.add(sanitized)
+    
+    # Clean up results
+    # Remove empty strings
+    clean_terms = {t for t in terms if t.strip()}
+    
+    return " ".join(sorted(list(clean_terms)))
 
 def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
     """
@@ -367,6 +427,18 @@ def merge_symbol_into_library(
     # Insert helper
     def insert_property(content, name, value):
         value = sanitize_value(value)
+        # Check if property already exists to avoid duplicates
+        if f'(property "{name}"' in content:
+            # Simple regex replace if exists
+            import re
+            content = re.sub(
+                rf'\(property\s+"{name}"\s+"[^"]*"',
+                f'(property "{name}" "{value}"',
+                content,
+                count=1
+            )
+            return content
+            
         new_prop = f'    (property "{name}" "{value}" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27)) hide))\n'
         first_newline = content.find('\n')
         if first_newline != -1:
@@ -393,23 +465,25 @@ def merge_symbol_into_library(
     if part_nr:
         symbol_content = insert_property(symbol_content, "Part-Nr.", part_nr)
 
+    # Calculate and Add Search Property
+    # Determine effectively used Value
+    effective_value = ""
+    if value_override:
+        effective_value = value_override
+    else:
+        # Extract existing Value from symbol_content
+        v_match = re.search(r'\(property\s+"Value"\s+"([^"]+)"', symbol_content)
+        if v_match:
+            effective_value = v_match.group(1)
+        else:
+            effective_value = new_name # Fallback
+            
+    search_val = generate_search_value(effective_value)
+    symbol_content = insert_property(symbol_content, "Search", search_val)
+
     # Add LCSC property if provided
     if lcsc:
-        # Check if LCSC property exists first to avoid duplicates or multiple handling if needed
-        # But insert_property logic above inserts a new line. We should try to replace if exists.
-        # Actually insert_property is a bit simple. Let's use regex sub if likely to exist, or insert.
-        # The symbol from reference might contain an OLD LCSC property. We definitely want to OVERWRITE it.
-        
-        # Try to replace existing LCSC property
-        if re.search(r'\(property\s+"LCSC"\s+"[^"]*"', symbol_content):
-            symbol_content = re.sub(
-                r'\(property\s+"LCSC"\s+"[^"]*"',
-                f'(property "LCSC" "{lcsc}"',
-                symbol_content,
-            )
-        else:
-            # Insert new
-            symbol_content = insert_property(symbol_content, "LCSC", lcsc)
+        symbol_content = insert_property(symbol_content, "LCSC", lcsc)
 
     # Update Reference Designator if provided
     if reference:
@@ -422,16 +496,7 @@ def merge_symbol_into_library(
 
     # Add JLC-Avbl property if provided
     if jlc_status:
-        # Try to replace existing JLC-Avbl property
-        if re.search(r'\(property\s+"JLC-Avbl"\s+"[^"]*"', symbol_content):
-            symbol_content = re.sub(
-                r'\(property\s+"JLC-Avbl"\s+"[^"]*"',
-                f'(property "JLC-Avbl" "{jlc_status}"',
-                symbol_content,
-            )
-        else:
-            # Insert new
-            symbol_content = insert_property(symbol_content, "JLC-Avbl", jlc_status)
+        symbol_content = insert_property(symbol_content, "JLC-Avbl", jlc_status)
 
     if not target_lib.exists():
         initial_content = """(kicad_symbol_lib
@@ -654,6 +719,11 @@ def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[
     symbol_block = content[start_idx:end_idx]
     original_block = symbol_block
     
+    # Auto-update Search field if Value is changing
+    if "Value" in properties:
+        val = properties["Value"]
+        properties["Search"] = generate_search_value(val)
+
     # First, handle updates to EXISTING properties using regex (safer for values)
     for prop_name, prop_value in properties.items():
         prop_value = sanitize_value(prop_value)

@@ -28,6 +28,18 @@ from ..dialogs import GeometryReferenceDialog
 from ..workers import UpdateGeometryWorker
 from ...utils import extract_lcsc_number
 
+class ClickableLabel(QLabel):
+    from PyQt5.QtCore import pyqtSignal
+    clicked = pyqtSignal()
+    
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.PointingHandCursor)
+        
+    def mousePressEvent(self, event):
+        self.clicked.emit()
+
+
 
 class EditTab(QWidget):
     """
@@ -183,7 +195,14 @@ class EditTab(QWidget):
         self.form_layout.addRow("MPN / Part-Nr:", mpn_widget)
         self.form_layout.addRow("JLC-Avbl.:", jlc_widget)
         self.form_layout.addRow("Reference:", self.edit_ref)
-        self.form_layout.addRow("Value:", value_widget) 
+        
+        # Clickable Value Label
+        self.lbl_value = ClickableLabel("Value:")
+        self.lbl_value.setStyleSheet("font-weight: bold; color: blue; text-decoration: underline;")
+        self.lbl_value.setToolTip("Click to edit generated Search terms")
+        self.lbl_value.clicked.connect(self._show_search_editor)
+        self.form_layout.addRow(self.lbl_value, value_widget) 
+        
         self.form_layout.addRow("Footprint:", fp_widget)
         self.form_layout.addRow("Package:", pkg_widget)
         self.form_layout.addRow("Datasheet:", ds_widget)
@@ -535,6 +554,9 @@ class EditTab(QWidget):
         self.edit_odoo.clear()
         self.edit_mfr.clear()
         
+        if hasattr(self, "current_search_value"):
+            self.current_search_value = None
+        
         self.add_unit_btn.setEnabled(False)
         self.fetch_mfr_btn.setEnabled(False)
         self.remap_btn.setEnabled(False)
@@ -773,6 +795,10 @@ class EditTab(QWidget):
             "Odoo-ID": self.edit_odoo.text().strip()
         }
         
+        # Include Search Property
+        if hasattr(self, "current_search_value") and self.current_search_value:
+             new_props["Search"] = self.current_search_value
+        
         # 1. Update Symbol
         ok = update_symbol_properties(SYMBOLS_PATH, sym_name, new_props)
         if not ok:
@@ -798,14 +824,18 @@ class EditTab(QWidget):
             if not ok_fp:
                 self.status_label.setText("Symbol updated, but failed to update 3D transform (footprint not found?)")
             else:
-                 self.status_label.setText(f"Successfully saved changes for {sym_name}")
+                self.status_label.setText("Saved successfully.")
+                QMessageBox.information(self, "Saved", f"Component '{sym_name}' updated.")
         else:
-             self.status_label.setText(f"Successfully saved changes for {sym_name} (no footprint)")
-
-        # --- Update List Item UI ---
-        # Update internal data
-        sym_data["properties"].update(new_props)
+             self.status_label.setText("Saved symbol properties.")
+             QMessageBox.information(self, "Saved", f"Component '{sym_name}' properties updated.")
+             
+        # Update List Item Data to reflect changes immediately
+        # Update UserRole data so subsequent saves/edits are correct without reload
+        sym_data.update({"properties": new_props})
         sym_data["mpn"] = new_props["MPN"]
+        sym_data["lcsc"] = new_props["LCSC"] # Update LCSC if changed
+        item.setData(Qt.UserRole, sym_data)
         
         # Re-create widget to reflect changes (Status Dot, MPN, etc)
         mpn = new_props["MPN"]
@@ -814,13 +844,46 @@ class EditTab(QWidget):
         
         # Note: We preserve the existing duplicate status as we don't do a full re-scan here.
         # This is a safe assumption for property edits.
-        is_duplicate = False 
-        
+        # We need to fetch is_duplicate from previous widget or recalculate?
+        # Recalculating requires scanning all list items. 
+        # Shortcut: assume duplicate status didn't change unless we renamed it to something existing.
+        # Let's peek at the current widget
+        current_widget = self.list_widget.itemWidget(item)
+        is_duplicate = False
+        if current_widget and hasattr(current_widget, "is_duplicate"):
+             is_duplicate = current_widget.is_duplicate
+
         from ..result_widget import SearchResultWidget
         new_widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
+        self.list_widget.setItemWidget(item, new_widget)
         item.setSizeHint(new_widget.sizeHint())
         self.list_widget.setItemWidget(item, new_widget)
-        item.setData(Qt.UserRole, sym_data)
+
+    def _show_search_editor(self):
+        """Open dialog to edit Search terms manually."""
+        item = self.list_widget.currentItem()
+        if not item: return
+
+        # Get current value (either from loaded prop or fallback generation)
+        if hasattr(self, "current_search_value") and self.current_search_value:
+             initial = self.current_search_value
+        else:
+             # Fallback: Generate from current Value field in form
+             from ...library_ops import generate_search_value
+             initial = generate_search_value(self.edit_value.text())
+
+        text, ok = QInputDialog.getText(
+            self, 
+            "Edit Search Terms", 
+            "Search Keywords (space separated):", 
+            QLineEdit.Normal, 
+            initial
+        )
+        
+        if ok:
+            self.current_search_value = text
+            self.save_btn.setEnabled(True)
+            self.status_label.setText("Search terms updated (Click Save to commit).")
 
     def _show_remapping_dialog(self):
         item = self.list_widget.currentItem()
