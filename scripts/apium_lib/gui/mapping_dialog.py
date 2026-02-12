@@ -207,7 +207,7 @@ class PadMappingDialog(QDialog):
 
     def _populate_table(self):
         # Sort pins by number naturally
-        self.symbol_pins_list.sort(key=lambda p: int(p.number) if p.number.isdigit() else p.number)
+        self.symbol_pins_list.sort(key=lambda p: (0, int(p.number)) if p.number.isdigit() else (1, p.number))
         
         self.table.setRowCount(len(self.symbol_pins_list))
         for r, pin in enumerate(self.symbol_pins_list):
