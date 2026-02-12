@@ -825,10 +825,8 @@ class EditTab(QWidget):
                 self.status_label.setText("Symbol updated, but failed to update 3D transform (footprint not found?)")
             else:
                 self.status_label.setText("Saved successfully.")
-                QMessageBox.information(self, "Saved", f"Component '{sym_name}' updated.")
         else:
              self.status_label.setText("Saved symbol properties.")
-             QMessageBox.information(self, "Saved", f"Component '{sym_name}' properties updated.")
              
         # Update List Item Data to reflect changes immediately
         # Update UserRole data so subsequent saves/edits are correct without reload
