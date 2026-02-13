@@ -412,6 +412,38 @@ class AddTab(QWidget):
             return
             
         lcsc = extract_lcsc_number(input_value)
+        
+        # Check for duplicates before fetching
+        try:
+            symbols = parse_symbols_from_library(SYMBOLS_PATH)
+            existing_lcsc = {s.get("lcsc") for s in symbols if s.get("lcsc")}
+            existing_mpn = {s.get("mpn") for s in symbols if s.get("mpn")}
+            
+            duplicate_found = False
+            match_msg = ""
+            
+            if lcsc and lcsc in existing_lcsc:
+                duplicate_found = True
+                match_msg = f"LCSC '{lcsc}'"
+            elif input_value in existing_mpn: # Assuming input_value is MPN if not LCSC
+                duplicate_found = True
+                match_msg = f"MPN '{input_value}'"
+                
+            if duplicate_found:
+                reply = QMessageBox.question(
+                    self, 
+                    "Duplicate Component", 
+                    f"Component matching {match_msg} already exists in the library.\n\nDo you want to fetch it anyway?",
+                    QMessageBox.Yes | QMessageBox.No, 
+                    QMessageBox.No
+                )
+                if reply == QMessageBox.No:
+                    return
+        except Exception as e:
+            # Don't block search if library check fails, just log/print
+            import logging
+            logging.warning(f"Failed to check for duplicates: {e}")
+
         if not lcsc:
              # Assume it's a keyword/MPN search if it's not a direct LCSC or URL
              lcsc = input_value.strip()
