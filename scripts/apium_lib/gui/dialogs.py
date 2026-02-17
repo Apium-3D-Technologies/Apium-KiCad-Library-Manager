@@ -1,7 +1,7 @@
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDialogButtonBox, QSpacerItem, QSizePolicy,
-    QGroupBox, QGridLayout, QPushButton, QLineEdit, QProgressBar
+    QGroupBox, QGridLayout, QPushButton, QLineEdit, QProgressBar, QFileDialog, QFormLayout
 )
 from PyQt5.QtCore import pyqtSignal, Qt, QSize
 from .workers import SearchWorker
@@ -306,3 +306,106 @@ class GeometryReferenceDialog(QDialog):
 
     def get_lcsc(self):
         return self.resolved_lcsc
+
+class ManualImportDialog(QDialog):
+    """
+    Dialog for manual part import.
+    Allows selection of .kicad_sym, .kicad_mod, and .step files.
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Manual Part Import")
+        self.resize(500, 500)
+        self.setMinimumWidth(500)
+        self._create_layout()
+        
+    def _create_layout(self):
+        layout = QVBoxLayout(self)
+        
+        # Files Group
+        files_group = QGroupBox("Files")
+        self.files_layout = QGridLayout(files_group)
+        
+        self.edit_sym = QLineEdit()
+        self.edit_sym.setPlaceholderText("Select .kicad_sym file...")
+        self.btn_sym = QPushButton("browse")
+        self.btn_sym.clicked.connect(lambda: self._browse_file(self.edit_sym, "KiCad Symbol (*.kicad_sym)"))
+        
+        self.edit_fp = QLineEdit()
+        self.edit_fp.setPlaceholderText("Select .kicad_mod file...")
+        self.btn_fp = QPushButton("browse")
+        self.btn_fp.clicked.connect(lambda: self._browse_file(self.edit_fp, "KiCad Footprint (*.kicad_mod)"))
+        
+        self.edit_model = QLineEdit()
+        self.edit_model.setPlaceholderText("Select .step file...")
+        self.btn_model = QPushButton("browse")
+        self.btn_model.clicked.connect(lambda: self._browse_file(self.edit_model, "3D Model (*.step *.stp)"))
+        
+        self.files_layout.addWidget(QLabel("Symbol:"), 0, 0)
+        self.files_layout.addWidget(self.edit_sym, 0, 1)
+        self.files_layout.addWidget(self.btn_sym, 0, 2)
+        
+        self.files_layout.addWidget(QLabel("Footprint:"), 1, 0)
+        self.files_layout.addWidget(self.edit_fp, 1, 1)
+        self.files_layout.addWidget(self.btn_fp, 1, 2)
+        
+        self.files_layout.addWidget(QLabel("3D Model:"), 2, 0)
+        self.files_layout.addWidget(self.edit_model, 2, 1)
+        self.files_layout.addWidget(self.btn_model, 2, 2)
+        
+        layout.addWidget(files_group)
+        
+        # Metadata Group
+        meta_group = QGroupBox("Part Metadata")
+        form_layout = QFormLayout(meta_group)
+        
+        self.edit_mpn = QLineEdit()
+        self.edit_mfr = QLineEdit()
+        self.edit_desc = QLineEdit()
+        self.edit_ref = QLineEdit("U")
+        
+        form_layout.addRow("MPN:", self.edit_mpn)
+        form_layout.addRow("Manufacturer:", self.edit_mfr)
+        form_layout.addRow("Description:", self.edit_desc)
+        form_layout.addRow("Reference:", self.edit_ref)
+        
+        layout.addWidget(meta_group)
+        
+        # Buttons
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+        
+        layout.addWidget(self.buttons)
+        
+        # Validation checks on change
+        self.edit_sym.textChanged.connect(self._validate)
+        self.edit_fp.textChanged.connect(self._validate)
+        self.edit_mpn.textChanged.connect(self._validate)
+        
+    def _browse_file(self, line_edit, filter_str):
+        path, _ = QFileDialog.getOpenFileName(self, "Select File", "", filter_str)
+        if path:
+            line_edit.setText(path)
+            
+    def _validate(self):
+        valid = (
+            bool(self.edit_sym.text().strip()) and 
+            bool(self.edit_fp.text().strip()) and 
+            bool(self.edit_mpn.text().strip())
+        )
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(valid)
+        
+    def get_data(self):
+        return {
+            "symbol": self.edit_sym.text().strip(),
+            "footprint": self.edit_fp.text().strip(),
+            "model": self.edit_model.text().strip(),
+            "metadata": {
+                "MPN": self.edit_mpn.text().strip(),
+                "Manufacturer": self.edit_mfr.text().strip(),
+                "Description": self.edit_desc.text().strip(),
+                "Reference": self.edit_ref.text().strip()
+            }
+        }

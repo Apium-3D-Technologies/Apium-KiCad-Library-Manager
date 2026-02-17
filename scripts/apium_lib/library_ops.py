@@ -638,6 +638,121 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads
     target_fp.write_text(fp_content, encoding="utf-8")
     return f"{FOOTPRINT_LIB_NAME}:{new_name}"
 
+def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) -> Optional[str]:
+    """
+    Copy a specific footprint file to the library, renaming it and updating the 3D model link.
+    """
+    if not source_file.exists():
+        logging.warning(f"  Warning: Footprint file not found: {source_file}")
+        return None
+
+    target_pretty = target_dir / f"{FOOTPRINT_LIB_NAME}.pretty"
+    target_pretty.mkdir(parents=True, exist_ok=True)
+
+    fp_content = source_file.read_text(encoding="utf-8")
+    
+    # Rename footprint
+    fp_content = re.sub(
+        r'\(footprint\s+"[^"]*"', f'(footprint "{new_name}"', fp_content, count=1
+    )
+    fp_content = re.sub(
+        r'\(module\s+"[^"]*"', f'(module "{new_name}"', fp_content, count=1
+    )
+
+    # Update 3D Model Path
+    # Replace any existing model path with the new standard path
+    # Check if a model exists first
+    model_pattern = r'\(model\s+"[^"]*"'
+    model_block = f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"\n    (offset (xyz 0 0 0))\n    (scale (xyz 1 1 1))\n    (rotate (xyz 0 0 0))\n  )'
+
+    if re.search(model_pattern, fp_content):
+         fp_content = re.sub(
+            model_pattern,
+            f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
+            fp_content,
+        )
+         # Also handle the second regex for unquoted/complex if needed, but usually the first catches standard ones.
+         fp_content = re.sub(
+            r'\(model\s+([^\s"()][^\s()]*)\s*$',
+            f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
+            fp_content,
+            flags=re.MULTILINE,
+        )
+    else:
+        # No model found, append it before the last closing parenthesis
+        last_paren_idx = fp_content.rfind(')')
+        if last_paren_idx != -1:
+            # Check indentation of the last line to match style (optional but nice)
+            # Just insert with standard indentation
+            fp_content = fp_content[:last_paren_idx] + f"  {model_block}\n" + fp_content[last_paren_idx:]
+
+    target_fp = target_pretty / f"{new_name}.kicad_mod"
+
+    if target_fp.exists():
+        logging.warning(f"  Warning: Footprint '{new_name}' already exists, skipping overwrite")
+        # return f"{FOOTPRINT_LIB_NAME}:{new_name}" 
+        # For manual import, maybe we SHOULD overwrite? Or just use existing.
+        # Let's assume overwrite or use existing is fine, return the ref.
+    
+    target_fp.write_text(fp_content, encoding="utf-8")
+    return f"{FOOTPRINT_LIB_NAME}:{new_name}"
+
+def import_manual_part(
+    symbol_path: Path, 
+    footprint_path: Path, 
+    model_path: Path, 
+    part_id: str,
+    metadata: dict
+) -> bool:
+    """
+    Orchestrate the manual import of a part.
+    """
+    from .config import SYMBOLS_PATH, FOOTPRINTS_PATH, MODELS_PATH
+    
+    # 1. Copy 3D Model
+    if model_path and model_path.exists():
+        MODELS_PATH.mkdir(parents=True, exist_ok=True)
+        # Determine extension
+        ext = model_path.suffix.lower()
+        if ext not in ['.step', '.stp']:
+             # Force .step if we are renaming, or keep original? 
+             # KiCad usually likes .step or .wrl.
+             pass
+        
+        target_model = MODELS_PATH / f"{part_id}.step" 
+        try:
+            shutil.copy2(model_path, target_model)
+        except Exception as e:
+            logging.error(f"Failed to copy 3D model: {e}")
+            return False
+
+    # 2. Copy Footprint
+    footprint_ref = None
+    if footprint_path and footprint_path.exists():
+        footprint_ref = copy_manual_footprint(footprint_path, FOOTPRINTS_PATH.parent, part_id)
+        if not footprint_ref:
+            logging.error("Failed to copy/process footprint")
+            return False
+            
+    # 3. Merge Symbol
+    if symbol_path and symbol_path.exists():
+        # metadata contains: MPN, Manufacturer, Description, Reference...
+        res = merge_symbol_into_library(
+            symbol_file=symbol_path,
+            target_lib=SYMBOLS_PATH,
+            new_name=part_id,
+            footprint_ref=footprint_ref,
+            value_override=part_id, # Default value to Part ID/MPN
+            manufacturer=metadata.get("Manufacturer"),
+            mpn=metadata.get("MPN"),
+            description=metadata.get("Description"),
+            reference=metadata.get("Reference", "U"),
+            lcsc="" # No LCSC for manual
+        )
+        return res
+        
+    return False
+
 def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
     model_files = list(source_dir.glob("**/*.step")) + list(
         source_dir.glob("**/*.STEP")

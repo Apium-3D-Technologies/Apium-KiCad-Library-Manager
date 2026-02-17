@@ -205,6 +205,12 @@ class AddTab(QWidget):
         button_layout.addWidget(self.search_btn)
         button_layout.addWidget(self.add_btn)
         button_layout.addWidget(self.add_edit_btn)
+        
+        # Manual Import Button
+        self.manual_import_btn = QPushButton("Import Manually...")
+        self.manual_import_btn.clicked.connect(self._show_manual_import_dialog)
+        button_layout.addWidget(self.manual_import_btn)
+        
         layout.addLayout(button_layout)
 
         # Store entries mapping for easy access
@@ -794,3 +800,98 @@ class AddTab(QWidget):
             self.ref_group.setEnabled(has_part)
 
 
+    def _show_manual_import_dialog(self):
+        from ..dialogs import ManualImportDialog
+        from ...library_ops import import_manual_part
+        from pathlib import Path
+        
+        dlg = ManualImportDialog(self)
+        if dlg.exec_():
+            data = dlg.get_data()
+            
+            # Show progress
+            self._set_controls_enabled(False)
+            self._set_status("Importing manual part...", "info")
+            self._show_progress(True)
+            self.progress.setRange(0, 0) # Indeterminate
+            
+            # Run in main thread for simplicity (or can use worker if needed)
+            # Since copy ops are fast, main thread is likely OK for now.
+            # But let's process events to show UI update
+            from PyQt5.QtWidgets import QApplication
+            QApplication.processEvents()
+            
+            try:
+                sym_path = Path(data["symbol"])
+                fp_path = Path(data["footprint"])
+                model_path = Path(data["model"]) if data["model"] else None
+                
+                # Generate ID (MPN safe)
+                part_id = data["metadata"]["MPN"]
+                # Sanitize ID
+                import re
+                part_id = re.sub(r"[^\w\-]", "_", part_id)
+                
+                success = import_manual_part(
+                    sym_path, fp_path, model_path, part_id, data["metadata"]
+                )
+                
+                if success:
+                    self._set_status(f"Successfully manually imported: {part_id}", "success")
+                    self.component_added.emit(part_id, False)
+                else:
+                    self._set_status(f"Failed to import {part_id}", "error")
+                    
+            except Exception as e:
+                self._set_status(f"Error during import: {e}", "error")
+                
+            self._show_progress(False)
+            self._set_controls_enabled(True)
+
+    def _show_manual_import_dialog(self):
+        from ..dialogs import ManualImportDialog
+        from ...library_ops import import_manual_part
+        from pathlib import Path
+        
+        dlg = ManualImportDialog(self)
+        if dlg.exec_():
+            data = dlg.get_data()
+            
+            # Show progress
+            self._set_controls_enabled(False)
+            self._set_status("Importing manual part...", "info")
+            self._show_progress(True)
+            self.progress.setRange(0, 0) # Indeterminate
+            
+            # Run in main thread for simplicity (or can use worker if needed)
+            # Since copy ops are fast, main thread is likely OK for now.
+            # But let's process events to show UI update
+            from PyQt5.QtWidgets import QApplication
+            QApplication.processEvents()
+            
+            try:
+                sym_path = Path(data["symbol"])
+                fp_path = Path(data["footprint"])
+                model_path = Path(data["model"]) if data["model"] else None
+                
+                # Generate ID (MPN safe)
+                part_id = data["metadata"]["MPN"]
+                # Sanitize ID
+                import re
+                part_id = re.sub(r"[^\w\-]", "_", part_id)
+                
+                success = import_manual_part(
+                    sym_path, fp_path, model_path, part_id, data["metadata"]
+                )
+                
+                if success:
+                    self._set_status(f"Successfully manually imported: {part_id}", "success")
+                    self.component_added.emit(part_id, False)
+                else:
+                    self._set_status(f"Failed to import {part_id}", "error")
+                    
+            except Exception as e:
+                self._set_status(f"Error during import: {e}", "error")
+                
+            self._show_progress(False)
+            self._set_controls_enabled(True)
