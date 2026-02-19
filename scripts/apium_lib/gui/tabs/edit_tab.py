@@ -222,7 +222,11 @@ class EditTab(QWidget):
         self.btn_ref_3d.setToolTip("Update 3D Model geometry from another LCSC part")
         
         # Make buttons equal size and fill row
-        for btn in [self.btn_ref_sym, self.btn_ref_fp, self.btn_ref_3d]:
+        self.btn_jlc_rot = QPushButton("JLC Rotation")
+        self.btn_jlc_rot.setToolTip("Set FT Rotation Offset for JLCPCB export (Fabrication Toolkit)")
+        self.btn_jlc_rot.setEnabled(False)
+        
+        for btn in [self.btn_ref_sym, self.btn_ref_fp, self.btn_ref_3d, self.btn_jlc_rot]:
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         
         self.btn_ref_sym.setEnabled(False)
@@ -232,6 +236,9 @@ class EditTab(QWidget):
         geo_layout.addWidget(self.btn_ref_sym)
         geo_layout.addWidget(self.btn_ref_fp)
         geo_layout.addWidget(self.btn_ref_3d)
+        geo_layout.addWidget(self.btn_jlc_rot)
+        
+        self._jlc_rotation_value = 0
         
         self.form_layout.addRow("Geometry Ref:", geo_layout)
         
@@ -368,6 +375,18 @@ class EditTab(QWidget):
         self.btn_ref_sym.clicked.connect(lambda: self._on_update_geometry("symbol"))
         self.btn_ref_fp.clicked.connect(lambda: self._on_update_geometry("footprint"))
         self.btn_ref_3d.clicked.connect(lambda: self._on_update_geometry("model"))
+        self.btn_jlc_rot.clicked.connect(self._on_set_jlc_rotation)
+
+    def _on_set_jlc_rotation(self):
+        """Open dialog to set FT Rotation Offset value."""
+        val, ok = QInputDialog.getDouble(
+            self, "JLC Rotation",
+            "FT Rotation Offset (degrees):",
+            self._jlc_rotation_value,
+            -360.0, 360.0, 1
+        )
+        if ok:
+            self._jlc_rotation_value = val
 
     def _on_update_geometry(self, update_type: str):
         item = self.list_widget.currentItem()
@@ -553,6 +572,8 @@ class EditTab(QWidget):
         self.edit_desc.clear()
         self.edit_odoo.clear()
         self.edit_mfr.clear()
+        self._jlc_rotation_value = 0
+        self.btn_jlc_rot.setEnabled(False)
         
         if hasattr(self, "current_search_value"):
             self.current_search_value = None
@@ -605,6 +626,14 @@ class EditTab(QWidget):
         self.edit_desc.setText(props.get("Description", ""))
         self.edit_odoo.setText(props.get("Odoo-ID", ""))
         self.edit_mfr.setText(props.get("Manufacturer", ""))
+
+        # Load FT Rotation Offset
+        ft_rot = props.get("FT Rotation Offset", "0")
+        try:
+            self._jlc_rotation_value = float(ft_rot)
+        except (ValueError, TypeError):
+            self._jlc_rotation_value = 0
+        self.btn_jlc_rot.setEnabled(True)
 
         footprint = props.get("Footprint", "")
         if footprint:
@@ -792,7 +821,8 @@ class EditTab(QWidget):
             "Datasheet": self.edit_datasheet.text().strip(),
             "Manufacturer": self.edit_mfr.text().strip(),
             "Description": self.edit_desc.toPlainText().strip(), # Changed to toPlainText
-            "Odoo-ID": self.edit_odoo.text().strip()
+            "Odoo-ID": self.edit_odoo.text().strip(),
+            "FT Rotation Offset": str(int(self._jlc_rotation_value))
         }
         
         # Include Search Property

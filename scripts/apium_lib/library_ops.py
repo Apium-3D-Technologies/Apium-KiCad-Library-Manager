@@ -498,6 +498,9 @@ def merge_symbol_into_library(
     if jlc_status:
         symbol_content = insert_property(symbol_content, "JLC-Avbl", jlc_status)
 
+    # Always add FT Rotation Offset with default 0
+    symbol_content = insert_property(symbol_content, "FT Rotation Offset", "0")
+
     if not target_lib.exists():
         initial_content = """(kicad_symbol_lib
   (version 20231120)
