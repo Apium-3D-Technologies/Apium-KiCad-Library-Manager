@@ -20,7 +20,7 @@ from ...library_ops import (
     update_symbol_properties,
     get_3d_model_transform,
     update_3d_model_transform,
-    update_symbol_pins
+    update_symbol_and_footprint_pins,
 )
 from ...lcsc_api import fetch_part_info, fetch_jlcpcb_status
 from ..mapping_dialog import PadMappingDialog
@@ -944,11 +944,22 @@ class EditTab(QWidget):
         dlg = PadMappingDialog(body, str(fp_path), self)
         
         if dlg.exec_():
-            pin_map, name_map = dlg.get_mapping_results()
+            pin_map, name_map, pin_number_map, pad_number_map = dlg.get_mapping_results()
             
             # 1. Pin Map Changes (Pad updates)
             # mapping is {pin_num: new_pad_num}
             pad_changes = {p: m for p, m in pin_map.items() if m and m != p}
+            pin_number_changes = {
+                old: new for old, new in pin_number_map.items() if new and new != old
+            }
+            pad_number_changes = {
+                old: new for old, new in pad_number_map.items() if new and new != old
+            }
+            remap_changes = {
+                old: new
+                for old, new in pad_changes.items()
+                if pin_number_changes.get(old) != new
+            }
             
             # 2. Name Map Changes
             # name_map is {pin_num: new_name}
@@ -960,11 +971,20 @@ class EditTab(QWidget):
             
             name_changes = name_map # Trust the dialog
             
-            if pad_changes or name_changes:
-                if update_symbol_pins(SYMBOLS_PATH, sym_data["name"], pad_changes, name_changes):
+            if pad_changes or name_changes or pad_number_changes:
+                if update_symbol_and_footprint_pins(
+                    SYMBOLS_PATH,
+                    sym_data["name"],
+                    fp_path,
+                    pad_changes,
+                    pad_number_changes,
+                    name_changes,
+                ):
                     msg = []
-                    if pad_changes: msg.append(f"{len(pad_changes)} pin(s) remapped")
+                    if remap_changes: msg.append(f"{len(remap_changes)} pin(s) remapped")
                     if name_changes: msg.append(f"{len(name_changes)} pin(s) renamed")
+                    if pin_number_changes:
+                        msg.append(f"{len(pin_number_changes)} pin/pad number(s) updated")
                     
                     self.status_label.setText(" & ".join(msg) + ".")
                     
@@ -972,6 +992,6 @@ class EditTab(QWidget):
                     self.list_widget.setCurrentItem(item) 
                     self.search_components()
                 else:
-                    QMessageBox.critical(self, "Error", "Failed to update symbol pins.")
+                    QMessageBox.critical(self, "Error", "Failed to update symbol pins and footprint pads.")
             else:
                  self.status_label.setText("No changes made.")

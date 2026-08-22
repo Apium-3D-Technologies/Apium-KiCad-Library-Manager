@@ -1,7 +1,9 @@
 
 import logging
+import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import List, Dict, Optional
 
@@ -1033,6 +1035,124 @@ def update_3d_model_transform(footprint_name: str, transform: Dict[str, float]) 
     fp_file.write_text(new_content, encoding="utf-8")
     return True
 
+def _find_sexpr_end(content: str, start_idx: int) -> int:
+    """Return the index directly after the S-expression at ``start_idx``."""
+    parens = 0
+    for i in range(start_idx, len(content)):
+        if content[i] == '(':
+            parens += 1
+        elif content[i] == ')':
+            parens -= 1
+            if parens == 0:
+                return i + 1
+    return -1
+
+
+def _updated_symbol_pins_content(
+    content: str,
+    symbol_name: str,
+    pin_mapping: Dict[str, str],
+    name_mapping: Dict[str, str] = None,
+) -> Optional[str]:
+    """Apply pin updates to symbol content without writing it to disk."""
+    # 1. Find the main symbol block
+    symbol_start_pattern = f'(symbol "{symbol_name}"'
+    start_idx = content.find(symbol_start_pattern)
+    if start_idx == -1:
+        logging.error(f"Symbol '{symbol_name}' not found.")
+        return None
+
+    end_idx = _find_sexpr_end(content, start_idx)
+    if end_idx == -1:
+        return None
+
+    symbol_block = content[start_idx:end_idx]
+    replacements = []  # (start, end, new_text), relative to symbol_block
+
+    for pin_start in [m.start() for m in re.finditer(r'\(pin\s+', symbol_block)]:
+        pin_end = _find_sexpr_end(symbol_block, pin_start)
+        if pin_end == -1:
+            continue
+
+        pin_chunk = symbol_block[pin_start:pin_end]
+        num_match = re.search(r'\(number\s+"([^"]+)"', pin_chunk)
+        if not num_match:
+            continue
+
+        current_num = num_match.group(1)
+        new_chunk = pin_chunk
+        modified = False
+
+        if current_num in pin_mapping:
+            new_num = sanitize_value(pin_mapping[current_num])
+            if new_num != current_num:
+                new_chunk = re.sub(
+                    r'(\(number\s+")' + re.escape(current_num) + r'(")',
+                    r'\g<1>' + new_num + r'\g<2>',
+                    new_chunk,
+                    count=1,
+                )
+                modified = True
+
+        if name_mapping and current_num in name_mapping:
+            new_name = sanitize_value(name_mapping[current_num])
+            name_match = re.search(r'\(name\s+"([^"]+)"', pin_chunk)
+            if name_match and name_match.group(1) != new_name:
+                current_name = name_match.group(1)
+                new_chunk = re.sub(
+                    r'(\(name\s+")' + re.escape(current_name) + r'(")',
+                    r'\g<1>' + new_name + r'\g<2>',
+                    new_chunk,
+                    count=1,
+                )
+                modified = True
+
+        if modified:
+            replacements.append((pin_start, pin_end, new_chunk))
+
+    replacements.sort(key=lambda item: item[0], reverse=True)
+    for start, end, new_text in replacements:
+        symbol_block = symbol_block[:start] + new_text + symbol_block[end:]
+
+    return content[:start_idx] + symbol_block + content[end_idx:]
+
+
+def _updated_footprint_pad_content(
+    content: str, pad_mapping: Dict[str, str]
+) -> Optional[str]:
+    """Apply pad-number updates to footprint content without writing it to disk."""
+    replacements = []
+
+    for pad_start in [m.start() for m in re.finditer(r'\(pad\s+', content)]:
+        pad_end = _find_sexpr_end(content, pad_start)
+        if pad_end == -1:
+            return None
+
+        pad_chunk = content[pad_start:pad_end]
+        number_match = re.match(r'\(pad\s+("[^"]*"|[^\s()]+)', pad_chunk)
+        if not number_match:
+            continue
+
+        current_number = number_match.group(1).strip('"')
+        if current_number not in pad_mapping:
+            continue
+
+        new_number = sanitize_value(pad_mapping[current_number])
+        if new_number == current_number:
+            continue
+
+        new_chunk = (
+            pad_chunk[:number_match.start(1)]
+            + f'"{new_number}"'
+            + pad_chunk[number_match.end(1):]
+        )
+        replacements.append((pad_start, pad_end, new_chunk))
+
+    for start, end, new_text in reversed(replacements):
+        content = content[:start] + new_text + content[end:]
+    return content
+
+
 def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, str], name_mapping: Dict[str, str] = None) -> bool:
     """
     Update symbol pin numbers and/or names.
@@ -1043,122 +1163,85 @@ def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, 
         return False
         
     content = lib_path.read_text(encoding="utf-8")
-    
-    # 1. Find the main symbol block
-    symbol_start_pattern = f'(symbol "{symbol_name}"'
-    start_idx = content.find(symbol_start_pattern)
-    if start_idx == -1:
-        logging.error(f"Symbol '{symbol_name}' not found.")
+    new_content = _updated_symbol_pins_content(
+        content, symbol_name, pin_mapping, name_mapping
+    )
+    if new_content is None:
         return False
-        
-    # Extract just the symbol block to parse
-    parens = 0
-    end_idx = -1
-    for i in range(start_idx, len(content)):
-        if content[i] == '(': parens += 1
-        elif content[i] == ')':
-            parens -= 1
-            if parens == 0:
-                end_idx = i + 1
-                break
-                
-    if end_idx == -1: return False
-    
-    symbol_block = content[start_idx:end_idx]
-    
-    # We need to process "pin" blocks individually to ensure we target the correct one.
-    # A pin block looks like: (pin TYPE SHAPE (at ...) ... (name "NAME" ...) (number "NUM" ...))
-    # We will split the symbol block into tokens or just iterate finding (pin 
-    
-    # Strategy: 
-    # 1. Find all `(pin ` start indices.
-    # 2. For each, find its matching closing paren to isolate block.
-    # 3. Inside block, extract current specific `(number "X")`.
-    # 4. If X is in mappings, Perform replacements IN THAT BLOCK.
-    # 5. Reconstruct symbol block.
-    
-    # To do this safely without destroying text structure (comments, whitespace):
-    # We'll use a string replacement list approach.
-    
-    replacements = [] # List of (start, end, new_text) relative to symbol_block
-    
-    # Find regex matches for pin starts
-    pin_starts = [m.start() for m in re.finditer(r'\(pin\s+', symbol_block)]
-    
-    for p_start in pin_starts:
-        # Find block end
-        p_parens = 0
-        p_end = -1
-        for i in range(p_start, len(symbol_block)):
-            if symbol_block[i] == '(': p_parens += 1
-            elif symbol_block[i] == ')':
-                p_parens -= 1
-                if p_parens == 0:
-                    p_end = i + 1
-                    break
-        if p_end == -1: continue
-        
-        pin_chunk = symbol_block[p_start:p_end]
-        
-        # Extract Number
-        num_match = re.search(r'\(number\s+"([^"]+)"', pin_chunk)
-        if not num_match: continue
-        
-        current_num = num_match.group(1)
-        
-        # Modifications needed?
-        new_chunk = pin_chunk
-        modified = False
-        
-        # 1. Update Number
-        if current_num in pin_mapping:
-            new_num = sanitize_value(pin_mapping[current_num])
-            if new_num != current_num:
-                # Replace ONLY the number field in this chunk
-                # Be careful not to replace other things.
-                # Regex replace just the number property
-                new_chunk = re.sub(
-                    r'(\(number\s+")' + re.escape(current_num) + r'(")', 
-                    r'\g<1>' + new_num + r'\g<2>', 
-                    new_chunk, 
-                    count=1
-                )
-                modified = True
-        
-        # 2. Update Name
-        if name_mapping and current_num in name_mapping:
-            new_name = sanitize_value(name_mapping[current_num])
-            # Find current name
-            name_match = re.search(r'\(name\s+"([^"]+)"', pin_chunk)
-            if name_match:
-                current_name = name_match.group(1)
-                # print(f"Renaming pin {current_num}: {current_name} -> {new_name}")
-                if current_name != new_name:
-                    new_chunk = re.sub(
-                        r'(\(name\s+")' + re.escape(current_name) + r'(")', 
-                        r'\g<1>' + new_name + r'\g<2>', 
-                        new_chunk, 
-                        count=1
-                    )
-                    modified = True
-        
-        if modified:
-            replacements.append((p_start, p_end, new_chunk))
-            
-    # Apply replacements from back to front to preserve indices
-    replacements.sort(key=lambda x: x[0], reverse=True)
-    
-    new_symbol_block = symbol_block
-    for start, end, new_text in replacements:
-        new_symbol_block = new_symbol_block[:start] + new_text + new_symbol_block[end:]
-        
-    if new_symbol_block != symbol_block:
+
+    if new_content != content:
         try:
-             shutil.copy(str(lib_path), str(lib_path) + ".bak")
-        except: pass
-        
-        new_content = content[:start_idx] + new_symbol_block + content[end_idx:]
+            shutil.copy(str(lib_path), str(lib_path) + ".bak")
+        except Exception:
+            pass
         lib_path.write_text(new_content, encoding="utf-8")
-        return True
-        
     return True
+
+
+def update_symbol_and_footprint_pins(
+    lib_path: Path,
+    symbol_name: str,
+    footprint_path: Path,
+    pin_mapping: Dict[str, str],
+    pad_mapping: Dict[str, str],
+    name_mapping: Dict[str, str] = None,
+) -> bool:
+    """Update a symbol and footprint together, restoring either on write failure."""
+    if not lib_path.exists() or not footprint_path.exists():
+        return False
+
+    symbol_content = lib_path.read_text(encoding="utf-8")
+    footprint_content = footprint_path.read_text(encoding="utf-8")
+    new_symbol_content = _updated_symbol_pins_content(
+        symbol_content, symbol_name, pin_mapping, name_mapping
+    )
+    new_footprint_content = _updated_footprint_pad_content(
+        footprint_content, pad_mapping
+    )
+    if new_symbol_content is None or new_footprint_content is None:
+        return False
+
+    changes = [
+        (lib_path, symbol_content, new_symbol_content),
+        (footprint_path, footprint_content, new_footprint_content),
+    ]
+    changes = [change for change in changes if change[1] != change[2]]
+    if not changes:
+        return True
+
+    temporary_paths = []
+    replaced_paths = []
+    try:
+        for path, _, new_content in changes:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", delete=False, dir=path.parent
+            ) as temp_file:
+                temp_file.write(new_content)
+                temporary_paths.append(Path(temp_file.name))
+
+        for path, original_content, _ in changes:
+            try:
+                shutil.copy(str(path), str(path) + ".bak")
+            except Exception:
+                logging.warning("Could not create backup for %s", path)
+
+        for (path, _, _), temp_path in zip(changes, temporary_paths):
+            os.replace(temp_path, path)
+            replaced_paths.append(path)
+        return True
+    except OSError:
+        logging.exception("Could not update symbol and footprint pin numbers.")
+        for path, original_content, _ in changes:
+            if path in replaced_paths:
+                try:
+                    path.write_text(original_content, encoding="utf-8")
+                except OSError:
+                    logging.exception("Could not restore %s after failed update.", path)
+        return False
+    finally:
+        for temp_path in temporary_paths:
+            if temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
