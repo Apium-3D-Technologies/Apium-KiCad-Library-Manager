@@ -50,33 +50,55 @@ class ReferenceSelectionDialog(QDialog):
         
         layout.addWidget(QLabel("Specify LCSC numbers to use as geometry sources."), 0, 0, 1, 2)
         layout.addWidget(QLabel("Leave empty to use the Target component."), 1, 0, 1, 2)
+
+        # Common source for parts without their own EasyEDA geometry.
+        layout.addWidget(QLabel("Use for all geometry:"), 2, 0)
+        common_refs = {
+            ref for ref in current_refs.values() if ref
+        }
+        common_ref = common_refs.pop() if len(common_refs) == 1 else ""
+        self.edit_all = QLineEdit(common_ref)
+        self.edit_all.setPlaceholderText("e.g. C12345")
+        self.edit_all.setToolTip(
+            "Use this LCSC part for Symbol, Footprint, and 3D Model"
+        )
+        layout.addWidget(self.edit_all, 2, 1)
         
         # Symbol
-        layout.addWidget(QLabel("Symbol Source:"), 2, 0)
+        layout.addWidget(QLabel("Symbol Source:"), 3, 0)
         self.edit_symbol = QLineEdit(current_refs.get("symbol") or "")
         self.edit_symbol.setPlaceholderText("Default: Target")
-        layout.addWidget(self.edit_symbol, 2, 1)
+        layout.addWidget(self.edit_symbol, 3, 1)
         
         # Footprint
-        layout.addWidget(QLabel("Footprint Source:"), 3, 0)
+        layout.addWidget(QLabel("Footprint Source:"), 4, 0)
         self.edit_footprint = QLineEdit(current_refs.get("footprint") or "")
         self.edit_footprint.setPlaceholderText("Default: Target")
-        layout.addWidget(self.edit_footprint, 3, 1)
+        layout.addWidget(self.edit_footprint, 4, 1)
         
         # 3D Model
-        layout.addWidget(QLabel("3D Model Source:"), 4, 0)
+        layout.addWidget(QLabel("3D Model Source:"), 5, 0)
         self.edit_model = QLineEdit(current_refs.get("model") or "")
         self.edit_model.setPlaceholderText("Default: Target")
-        layout.addWidget(self.edit_model, 4, 1)
+        layout.addWidget(self.edit_model, 5, 1)
         
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        layout.addWidget(buttons, 5, 0, 1, 2)
+        layout.addWidget(buttons, 6, 0, 1, 2)
         
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         
     def get_references(self) -> dict:
+        common_source = self.edit_all.text().strip()
+        if common_source:
+            common_source = extract_lcsc_number(common_source) or common_source
+            return {
+                "symbol": common_source,
+                "footprint": common_source,
+                "model": common_source,
+            }
+
         return {
             "symbol": self.edit_symbol.text().strip() or None,
             "footprint": self.edit_footprint.text().strip() or None,
@@ -152,6 +174,7 @@ class GeometryReferenceDialog(QDialog):
         self.setMinimumWidth(500)
         self.update_type = update_type # symbol, footprint, model
         self.resolved_lcsc = None
+        self.local_file = None
         self.worker = None
 
         self._create_layout()
@@ -190,6 +213,18 @@ class GeometryReferenceDialog(QDialog):
         grid.addWidget(self.btn_search, 3, 0, 1, 2)
         
         layout.addWidget(search_group)
+
+        # Local source alternative
+        local_group = QGroupBox("Or Use a Local File")
+        local_layout = QHBoxLayout(local_group)
+        self.edit_local_file = QLineEdit()
+        self.edit_local_file.setReadOnly(True)
+        self.edit_local_file.setPlaceholderText(self._local_file_placeholder())
+        self.btn_browse_local = QPushButton("Browse...")
+        self.btn_browse_local.clicked.connect(self._browse_local_file)
+        local_layout.addWidget(self.edit_local_file)
+        local_layout.addWidget(self.btn_browse_local)
+        layout.addWidget(local_group)
         
         # Results / Info Area
         self.info_group = QGroupBox("Found Part Details")
@@ -235,6 +270,47 @@ class GeometryReferenceDialog(QDialog):
                 inp.clear()
                 inp.blockSignals(False)
 
+        self.local_file = None
+        self.edit_local_file.clear()
+
+    def _local_file_placeholder(self):
+        placeholders = {
+            "symbol": "Select a .kicad_sym file...",
+            "footprint": "Select a .kicad_mod file...",
+            "model": "Select a .step, .stp, or .wrl file...",
+        }
+        return placeholders[self.update_type]
+
+    def _local_file_filter(self):
+        filters = {
+            "symbol": "KiCad Symbol (*.kicad_sym)",
+            "footprint": "KiCad Footprint (*.kicad_mod)",
+            "model": "3D Model (*.step *.stp *.wrl *.STEP *.STP *.WRL)",
+        }
+        return filters[self.update_type]
+
+    def _browse_local_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Select {self.update_type.title()} Source",
+            "",
+            self._local_file_filter(),
+        )
+        if not file_path:
+            return
+
+        self.local_file = file_path
+        self.resolved_lcsc = None
+        self.edit_local_file.setText(file_path)
+        self.lbl_info.setText(f"<b>Local file:</b> {file_path}")
+        self.lbl_info.setTextFormat(Qt.RichText)
+        self.info_group.setEnabled(True)
+        self.lbl_status.setText(
+            "<span style='color:green'>Local source selected.</span>"
+        )
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+        self.buttons.button(QDialogButtonBox.Ok).setFocus()
+
     def _get_search_input(self):
         val = self.edit_lcsc.text().strip()
         if val: return val
@@ -260,6 +336,8 @@ class GeometryReferenceDialog(QDialog):
              if extracted: query = extracted
         
         self.lbl_status.setText("Searching...")
+        self.local_file = None
+        self.edit_local_file.clear()
         self.progress.show()
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
         self.lbl_info.setText("Searching...")
@@ -281,6 +359,7 @@ class GeometryReferenceDialog(QDialog):
              return
 
         self.resolved_lcsc = lcsc
+        self.local_file = None
         self.info_group.setEnabled(True)
         
         # Display Info
@@ -306,6 +385,9 @@ class GeometryReferenceDialog(QDialog):
 
     def get_lcsc(self):
         return self.resolved_lcsc
+
+    def get_local_file(self):
+        return self.local_file
 
 class ManualImportDialog(QDialog):
     """

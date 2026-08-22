@@ -1,17 +1,27 @@
 
 import logging
+import re
+import shutil
 import traceback
 from pathlib import Path
 
-from .config import SYMBOLS_DIR, FOOTPRINTS_DIR, MODELS_DIR, SYMBOL_LIB_NAME
+from .config import (
+    SYMBOLS_DIR,
+    FOOTPRINTS_DIR,
+    MODELS_DIR,
+    SYMBOL_LIB_NAME,
+    FOOTPRINT_LIB_NAME,
+)
 from .lcsc_api import fetch_part_info
 from .jlc_wrapper import run_jlc2kicad, extract_value_from_symbol
 from .library_ops import (
     generate_part_id, 
     copy_footprint, 
+    copy_manual_footprint,
     merge_symbol_into_library, 
     copy_3d_model,
-    check_footprint_pads
+    check_footprint_pads,
+    update_symbol_properties,
 )
 
 from typing import Tuple, Optional
@@ -220,6 +230,115 @@ def process_part(
         # Log traceback as debug info
         logging.debug(traceback.format_exc())
         return False, str(e)
+
+
+def _replace_local_model_reference(target_id: str, model_extension: str) -> None:
+    """Point the target footprint at its locally copied 3D model, if present."""
+    footprint_file = FOOTPRINTS_DIR / f"{FOOTPRINT_LIB_NAME}.pretty" / f"{target_id}.kicad_mod"
+    if not footprint_file.exists():
+        return
+
+    model_path = f"${{APIUM_LIB}}/3dmodels/{target_id}{model_extension}"
+    content = footprint_file.read_text(encoding="utf-8")
+    model_pattern = r'(\(model\s+)(?:"[^"]*"|[^\s()]+)'
+    if re.search(model_pattern, content):
+        content = re.sub(
+            model_pattern,
+            rf'\g<1>"{model_path}"',
+            content,
+            count=1,
+        )
+    else:
+        model_block = (
+            f'  (model "{model_path}"\n'
+            '    (offset (xyz 0 0 0))\n'
+            '    (scale (xyz 1 1 1))\n'
+            '    (rotate (xyz 0 0 0))\n'
+            '  )\n'
+        )
+        last_paren = content.rfind(")")
+        if last_paren == -1:
+            logging.warning("Could not add the 3D model reference to %s", footprint_file)
+            return
+        content = content[:last_paren] + model_block + content[last_paren:]
+
+    footprint_file.write_text(content, encoding="utf-8")
+
+
+def update_part_geometry_from_file(
+    target_id: str,
+    target_lcsc: str,
+    source_file: Path,
+    update_type: str,
+    current_properties: dict = None,
+) -> Tuple[bool, str]:
+    """Replace one target geometry from a local file."""
+    source_file = Path(source_file)
+    if not source_file.is_file():
+        return False, f"Local source file not found: {source_file}"
+
+    props = current_properties or {}
+    try:
+        if update_type == "symbol":
+            if source_file.suffix.lower() != ".kicad_sym":
+                return False, "Select a .kicad_sym file for a symbol update."
+
+            target_symbol_lib = SYMBOLS_DIR / f"{SYMBOL_LIB_NAME}.kicad_sym"
+            from .library_ops import remove_symbol_from_library
+            remove_symbol_from_library(target_symbol_lib, target_id)
+
+            if not merge_symbol_into_library(
+                symbol_file=source_file,
+                target_lib=target_symbol_lib,
+                new_name=target_id,
+                footprint_ref=props.get("Footprint"),
+                value_override=props.get("Value", target_id),
+                manufacturer=props.get("Manufacturer", ""),
+                mpn=props.get("MPN", ""),
+                description=props.get("Description", ""),
+                package=props.get("Package", ""),
+                part_nr=props.get("MPN", ""),
+                reference=props.get("Reference", "U"),
+                lcsc=target_lcsc,
+                jlc_status=props.get("JLC-Avbl", ""),
+            ):
+                return False, "Failed to merge local symbol into the library"
+
+            if props and not update_symbol_properties(target_symbol_lib, target_id, props):
+                return False, "Symbol copied, but failed to restore its properties"
+            return True, f"Symbol updated from local file {source_file.name}"
+
+        if update_type == "footprint":
+            if source_file.suffix.lower() != ".kicad_mod":
+                return False, "Select a .kicad_mod file for a footprint update."
+
+            if not copy_manual_footprint(source_file, FOOTPRINTS_DIR, target_id):
+                return False, "Failed to copy local footprint into the library"
+            return True, f"Footprint updated from local file {source_file.name}"
+
+        if update_type == "model":
+            if source_file.suffix.lower() not in {".step", ".stp", ".wrl"}:
+                return False, "Select a .step, .stp, or .wrl file for a 3D model update."
+
+            # STEP and STP are equivalent formats; use .step so the standard
+            # footprint model reference remains predictable.
+            model_extension = ".step" if source_file.suffix.lower() in {".step", ".stp"} else ".wrl"
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
+            target_model = MODELS_DIR / f"{target_id}{model_extension}"
+            shutil.copy2(source_file, target_model)
+
+            for extension in {".step", ".stp", ".wrl", ".STEP", ".STP", ".WRL"}:
+                old_model = MODELS_DIR / f"{target_id}{extension}"
+                if old_model.exists() and not old_model.samefile(target_model):
+                    old_model.unlink()
+
+            _replace_local_model_reference(target_id, model_extension)
+            return True, f"3D Model updated from local file {source_file.name}"
+
+        return False, "Unknown update type"
+    except OSError as error:
+        logging.error("Could not copy local %s: %s", update_type, error)
+        return False, str(error)
 
 
 def update_part_geometry(

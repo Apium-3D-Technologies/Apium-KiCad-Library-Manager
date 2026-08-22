@@ -472,7 +472,20 @@ class AddTab(QWidget):
         if validation_result:
             if not validation_result.get("valid", True):
                 warning = validation_result.get("warning", "Unknown footprint issue")
-                self.validation_label.setText(f"<span style='color:red;'>{warning}<br>You may want to look for an alternative part.</span>")
+                if not validation_result.get("geometry_available", True):
+                    self.ref_group.setChecked(True)
+                    self.ref_group.setEnabled(True)
+                    self.btn_select_refs.setEnabled(True)
+                    self.validation_label.setText(
+                        f"<span style='color:red;'>{warning}<br>"
+                        "Select Geometries is now enabled. Enter an LCSC part "
+                        "number to use its Symbol, Footprint, and 3D Model.</span>"
+                    )
+                else:
+                    self.validation_label.setText(
+                        f"<span style='color:red;'>{warning}<br>"
+                        "You may want to look for an alternative part.</span>"
+                    )
             else:
                 self.validation_label.setText(f"<span style='color:green;'>Footprint Pads OK</span>")
         else:

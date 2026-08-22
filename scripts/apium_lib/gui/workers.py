@@ -105,7 +105,7 @@ class UpdateGeometryWorker(QThread):
     finished = pyqtSignal(bool, str)
     log_message = pyqtSignal(str)
 
-    def __init__(self, target_id: str, target_lcsc: str, ref_lcsc: str, update_type: str, current_properties: dict = None):
+    def __init__(self, target_id: str, target_lcsc: str, ref_lcsc: str, update_type: str, current_properties: dict = None, local_file: str = None):
         """
         update_type: 'symbol', 'footprint', or 'model'
         """
@@ -115,6 +115,7 @@ class UpdateGeometryWorker(QThread):
         self.ref_lcsc = ref_lcsc
         self.update_type = update_type
         self.current_properties = current_properties
+        self.local_file = Path(local_file) if local_file else None
         self.temp_dir = TEMP_DIR / "apium_kicad_update"
 
     def run(self):
@@ -122,28 +123,39 @@ class UpdateGeometryWorker(QThread):
         logging.getLogger().addHandler(handler)
 
         try:
-            # Resolving Reference LCSC if it's a keyword
-            real_ref_lcsc = self.ref_lcsc
-            if not (real_ref_lcsc.upper().startswith("C") and real_ref_lcsc[1:].isdigit()):
-                from ..lcsc_api import search_lcsc_by_keyword
-                found = search_lcsc_by_keyword(real_ref_lcsc)
-                if found:
-                    self.log_message.emit(f"Resolved '{self.ref_lcsc}' to {found}")
-                    real_ref_lcsc = found
-                else:
-                    raise Exception(f"Could not find reference part for '{self.ref_lcsc}'")
-
             # Import here to avoid circular dependencies if any
-            from ..part_processor import update_part_geometry
-            
-            success, message = update_part_geometry(
-                target_id=self.target_id,
-                target_lcsc=self.target_lcsc,
-                ref_lcsc=real_ref_lcsc,
-                update_type=self.update_type,
-                temp_dir=self.temp_dir,
-                current_properties=self.current_properties
-            )
+            if self.local_file:
+                from ..part_processor import update_part_geometry_from_file
+
+                success, message = update_part_geometry_from_file(
+                    target_id=self.target_id,
+                    target_lcsc=self.target_lcsc,
+                    source_file=self.local_file,
+                    update_type=self.update_type,
+                    current_properties=self.current_properties,
+                )
+            else:
+                # Resolve a remote reference LCSC if it was entered as a keyword.
+                real_ref_lcsc = self.ref_lcsc
+                if not (real_ref_lcsc.upper().startswith("C") and real_ref_lcsc[1:].isdigit()):
+                    from ..lcsc_api import search_lcsc_by_keyword
+                    found = search_lcsc_by_keyword(real_ref_lcsc)
+                    if found:
+                        self.log_message.emit(f"Resolved '{self.ref_lcsc}' to {found}")
+                        real_ref_lcsc = found
+                    else:
+                        raise Exception(f"Could not find reference part for '{self.ref_lcsc}'")
+
+                from ..part_processor import update_part_geometry
+
+                success, message = update_part_geometry(
+                    target_id=self.target_id,
+                    target_lcsc=self.target_lcsc,
+                    ref_lcsc=real_ref_lcsc,
+                    update_type=self.update_type,
+                    temp_dir=self.temp_dir,
+                    current_properties=self.current_properties,
+                )
             self.finished.emit(success, message)
         except Exception as e:
             self.finished.emit(False, str(e))

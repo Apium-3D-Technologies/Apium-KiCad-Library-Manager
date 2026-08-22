@@ -400,24 +400,18 @@ class EditTab(QWidget):
         if not target_lcsc:
             target_lcsc = sym_data.get("properties", {}).get("LCSC", "")
             
-        if not target_lcsc:
-             QMessageBox.warning(self, "Error", "Target part has no LCSC number defined.")
-             return
-
-        if not target_lcsc:
-             QMessageBox.warning(self, "Error", "Target part has no LCSC number defined.")
-             return
-             
-        # Use new Dialog
+        # Select either a remote reference part or a local geometry file.
         dialog = GeometryReferenceDialog(update_type, self)
         if dialog.exec_() != QDialog.Accepted:
             return
-            
+
+        local_file = dialog.get_local_file()
         ref_lcsc = dialog.get_lcsc()
-        if not ref_lcsc:
-             return
-             
-        # No further extraction needed as Dialog handles it
+        if not local_file and not ref_lcsc:
+            return
+        if not local_file and not target_lcsc:
+            QMessageBox.warning(self, "Error", "Target part has no LCSC number defined.")
+            return
 
         # Prepare properties to preserve
         props = sym_data.get("properties", {})
@@ -437,10 +431,18 @@ class EditTab(QWidget):
             "Manufacturer": self.edit_mfr.text().strip()
         }
 
-        self.status_label.setText(f"Updating {update_type} from {ref_lcsc}...")
+        source_label = local_file if local_file else ref_lcsc
+        self.status_label.setText(f"Updating {update_type} from {source_label}...")
         self.editor_container.setEnabled(False)
         
-        self.worker = UpdateGeometryWorker(target_name, target_lcsc, ref_lcsc, update_type, current_props)
+        self.worker = UpdateGeometryWorker(
+            target_name,
+            target_lcsc,
+            ref_lcsc,
+            update_type,
+            current_props,
+            local_file,
+        )
         self.worker.finished.connect(lambda s, m: self._on_geometry_update_finished(s, m, item))
         self.worker.start()
 

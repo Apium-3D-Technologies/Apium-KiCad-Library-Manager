@@ -18,7 +18,8 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         "valid": True,
         "warning": None,
         "empty_pads": 0,
-        "total_pads": 0
+        "total_pads": 0,
+        "geometry_available": True,
     }
     
     try:
@@ -36,6 +37,7 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         data_uuid = resp_uuid.json()
         if not data_uuid.get("success"):
             result["valid"] = False
+            result["geometry_available"] = False
             # Clearer message to indicate missing models
             result["warning"] = "No Symbol/Footprint/3D Model found for this part."
             return result
@@ -44,12 +46,14 @@ def validate_footprint(lcsc_number: str) -> Dict[str, Any]:
         # JLC2KiCadLib uses: footprint_component_uuid = data["result"][-1]["component_uuid"]
         if not data_uuid.get("result"):
             result["valid"] = False
+            result["geometry_available"] = False
             result["warning"] = "Part exists but has no Symbol/Footprint data."
             return result
             
         footprint_uuid = data_uuid["result"][-1].get("component_uuid")
         if not footprint_uuid:
             result["valid"] = False
+            result["geometry_available"] = False
             result["warning"] = "No Footprint UUID found."
             return result
             
