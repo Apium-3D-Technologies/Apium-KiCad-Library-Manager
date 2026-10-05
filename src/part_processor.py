@@ -21,6 +21,10 @@ from .library_ops import (
 
 from typing import Tuple, Optional
 
+from .library_transactions import transactional
+
+
+@transactional("feat: Add library part")
 def process_part(
     lcsc_number: str,
     temp_base: Path, 
@@ -260,6 +264,7 @@ def _replace_local_model_reference(target_id: str, model_extension: str) -> None
     footprint_file.write_text(content, encoding="utf-8")
 
 
+@transactional("fix: Replace part geometry")
 def update_part_geometry_from_file(
     target_id: str,
     target_lcsc: str,
@@ -336,6 +341,7 @@ def update_part_geometry_from_file(
         return False, str(error)
 
 
+@transactional("fix: Update part geometry")
 def update_part_geometry(
     target_id: str,
     target_lcsc: str,
@@ -458,4 +464,3 @@ def update_part_geometry(
         logging.error(f"  ✗ Update failed: {e}")
         logging.debug(traceback.format_exc())
         return False, str(e)
-

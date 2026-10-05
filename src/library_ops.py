@@ -9,6 +9,7 @@ from typing import List, Dict, Optional
 
 from . import config
 from .symbol_parser import PIN_MODES
+from .library_transactions import transactional
 
 
 def sanitize_value(value: Optional[str]) -> str:
@@ -97,182 +98,24 @@ def generate_search_value(value: str) -> str:
     return " ".join(sorted(list(clean_terms)))
 
 def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
-    """
-    Parse a KiCad symbol library file (.kicad_sym) and extract symbol information.
-
-    Args:
-        lib_path: Path to the .kicad_sym file.
-
-    Returns:
-        List of dictionaries containing symbol data (name, mpn, lcsc, properties).
-    """
+    from .sexpr import symbol_records
     if not lib_path.exists():
-        logging.warning(f"Library path does not exist: {lib_path}")
         return []
-    content = lib_path.read_text(encoding="utf-8")
-    # ... (rest of logic remains similar but clean)
-
-    symbols = []
-    idx = 0
-    while True:
-        start = content.find('(symbol "', idx)
-        if start == -1:
-            break
-        name_start = start + len('(symbol "')
-        name_end = content.find('"', name_start)
-        name = content[name_start:name_end]
-        
-        # Find end of symbol block (balanced parens)
-        parens = 1
-        i = name_end + 1
-        in_quote = False
-        escaped = False
-        
-        while i < len(content) and parens > 0:
-            char = content[i]
-            if char == '"' and not escaped:
-                in_quote = not in_quote
-            elif not in_quote:
-                if char == "(":
-                    parens += 1
-                elif char == ")":
-                    parens -= 1
-            
-            if char == "\\" and not escaped:
-                escaped = True
-            else:
-                escaped = False
-            
-            i += 1
-        block = content[start:i]
-        idx = i
-
-        props = {}
-        for prop_match in re.finditer(r'\(property\s+"([^"]+)"\s+"([^"]+)"', block):
-            props[prop_match.group(1)] = prop_match.group(2)
-            
-        lcsc = ""
-        if "LCSC" in props and props["LCSC"]:
-            lcsc = props["LCSC"]
-        elif "ki_keywords" in props and props["ki_keywords"]:
-            match = re.search(r"\bC\d{4,}\b", props["ki_keywords"])
-            if match:
-                lcsc = match.group(0)
-            else:
-                lcsc = props["ki_keywords"]
-        
-        # Prefer "MPN" property, then "Value", then name
-        mpn = props.get("MPN") or props.get("Value") or name
-        
-        symbols.append(
-            {
-                "name": name,
-                "mpn": mpn,
-                "lcsc": lcsc,
-                "properties": props,
-                "body": block,
-            }
-        )
-    return symbols
+    return symbol_records(lib_path.read_text(encoding="utf-8"))
 
 
 def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
-    """
-    Remove a symbol by name from the .kicad_sym library.
-    
-    Args:
-        lib_path: Path to the .kicad_sym file.
-        symbol_name: Name of the symbol to remove.
-        
-    Returns:
-        True if removed, False otherwise.
-    """
+    from .sexpr import parse, replace_spans
     if not lib_path.exists():
-        logging.error(f"Library file not found: {lib_path}")
         return False
-    content = lib_path.read_text(encoding="utf-8")
-
-    logging.debug(f"Removing symbol '{symbol_name}' from {lib_path}")
-    
-    if not content.strip().startswith("(kicad_symbol_lib"):
-        logging.error("Invalid library file format")
+    text = lib_path.read_text(encoding="utf-8")
+    root = parse(text)
+    node = next((n for n in root.children if n.kind == "symbol" and n.value() == symbol_name), None)
+    if node is None:
         return False
+    lib_path.write_text(replace_spans(text, [(node.start,node.end,"")]), encoding="utf-8", newline="\n")
+    return True
 
-    removed = False
-    new_content = ""
-    
-    first_symbol_start = content.find('(symbol "')
-    if first_symbol_start == -1:
-        logging.info("No symbols found in library")
-        return False
-        
-    current_pos = 0
-    while True:
-        start = content.find('(symbol "', current_pos)
-        if start == -1:
-            break
-            
-        pre_symbol_chunk = content[current_pos:start]
-        
-        name_start = start + len('(symbol "')
-        name_end = content.find('"', name_start)
-        name = content[name_start:name_end]
-        
-        parens = 1
-        i = name_end + 1
-        in_quote = False
-        escaped = False
-        
-        while i < len(content) and parens > 0:
-            char = content[i]
-            if char == '"' and not escaped:
-                in_quote = not in_quote
-            elif not in_quote:
-                if char == "(":
-                    parens += 1
-                elif char == ")":
-                    parens -= 1
-            
-            if char == "\\" and not escaped:
-                escaped = True
-            else:
-                escaped = False
-                
-            i += 1
-            
-        if name == symbol_name:
-            logging.debug(f"Removing block for symbol '{symbol_name}'")
-            removed = True
-            new_content += pre_symbol_chunk.rstrip()
-        else:
-            new_content += pre_symbol_chunk
-            new_content += content[start:i]
-
-        current_pos = i
-    new_content += content[current_pos:]
-    
-    if removed and new_content.strip().startswith("(kicad_symbol_lib"):
-        backup_path = str(lib_path) + ".bak"
-        try:
-            shutil.copy(str(lib_path), backup_path)
-            logging.info(f"Backup created at {backup_path}")
-        except Exception as e:
-            logging.error(f"Backup error: {e}")
-
-        lib_path.write_text(new_content, encoding="utf-8")
-        logging.info(f"Successfully removed symbol '{symbol_name}'")
-    elif removed:
-        logging.error("Resulting file would be invalid or empty. Aborting write.")
-        return False
-        
-    if removed:
-        # Verify
-        if not validate_library_format(lib_path):
-             logging.error("CRITICAL: Library corruption detected after remove! Restoring backup.")
-             shutil.copy(backup_path, str(lib_path))
-             return False
-             
-    return removed
 
 def validate_library_format(lib_path: Path) -> bool:
     """
@@ -704,6 +547,7 @@ def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) ->
     target_fp.write_text(fp_content, encoding="utf-8")
     return f"{config.get_library().footprint_name}:{new_name}"
 
+@transactional("feat: Import library part")
 def import_manual_part(
     symbol_path: Path, 
     footprint_path: Path, 
@@ -787,17 +631,31 @@ def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
     return True
 
 def delete_footprint_and_model(symbol: dict):
-    fp_name = symbol["name"]
-    fp_file = config.get_library().footprints / f"{fp_name}.kicad_mod"
-    if fp_file.exists():
-        logging.info(f"Deleting footprint: {fp_file}")
-        fp_file.unlink()
+    from .sexpr import parse
+    library = config.get_library()
+    reference = symbol.get("properties", {}).get("Footprint", "")
+    if not reference.startswith(library.footprint_name + ":"):
+        return
+    remaining = parse_symbols_from_library(library.symbols)
+    if any(part["properties"].get("Footprint") == reference for part in remaining):
+        return
+    path = get_footprint_filename(reference)
+    if path is None or not path.exists():
+        return
+    if not path.resolve().is_relative_to(library.footprints.resolve()):
+        raise ValueError("Invalid footprint path")
+    models = [n.value() for n in parse(path.read_text(encoding="utf-8")).children if n.kind == "model"]
+    path.unlink()
+    used = set()
+    for footprint in library.footprints.glob("*.kicad_mod"):
+        used.update(n.value() for n in parse(footprint.read_text(encoding="utf-8")).children if n.kind == "model")
+    prefix = "${" + library.model_variable + "}/"
+    for model in models:
+        if model not in used and model.startswith(prefix):
+            target = library.root / model[len(prefix):]
+            if target.resolve().is_relative_to(library.models.resolve()):
+                target.unlink(missing_ok=True)
 
-    for ext in [".step", ".stp", ".wrl"]:
-        model_file = config.get_library().models / f"{fp_name}{ext}"
-        if model_file.exists():
-            logging.info(f"Deleting 3D model: {model_file}")
-            model_file.unlink()
 
 def generate_part_id(part_info: dict) -> str:
     mpn = part_info.get("mpn", "").strip()
@@ -809,118 +667,39 @@ def generate_part_id(part_info: dict) -> str:
 
     return lcsc
 
+@transactional("fix: Update part properties", include_models=False)
 def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[str, str]) -> bool:
+    from .sexpr import set_properties
     if not lib_path.exists():
-        logging.error(f"Library file not found: {lib_path}")
         return False
-        
-    content = lib_path.read_text(encoding="utf-8")
-    
-    symbol_start_pattern = f'(symbol "{symbol_name}"'
-    start_idx = content.find(symbol_start_pattern)
-    if start_idx == -1:
-        logging.error(f"Symbol '{symbol_name}' not found in library.")
-        return False
-        
-    parens = 0
-    end_idx = -1
-    
-    for i in range(start_idx, len(content)):
-        char = content[i]
-        if char == '(':
-            parens += 1
-        elif char == ')':
-            parens -= 1
-            if parens == 0:
-                end_idx = i + 1
-                break
-                
-    if end_idx == -1:
-        logging.error("Could not parse symbol block boundaries.")
-        return False
-        
-    symbol_block = content[start_idx:end_idx]
-    original_block = symbol_block
-    
-    # Auto-update Search field if Value is changing
-    if "Value" in properties:
-        val = properties["Value"]
-        properties["Search"] = generate_search_value(val)
-
-    # First, handle updates to EXISTING properties using regex (safer for values)
-    for prop_name, prop_value in properties.items():
-        prop_value = sanitize_value(prop_value)
-        # strict regex for existing property start
-        prop_start_pattern = re.compile(rf'(\(property\s+"{re.escape(prop_name)}"\s+)"([^"]*)"')
-        
-        match = prop_start_pattern.search(symbol_block)
-        if match:
-             # Found existing property, replace value
-             # We only replace the "Value" part, leaving the rest of the line/block intact
-             def replace_val(m):
-                 return f'{m.group(1)}"{prop_value}"'
-             symbol_block = prop_start_pattern.sub(replace_val, symbol_block, count=1)
-        else:
-             # Need to insert NEW property
-             # Find the end of the last property block to append after it
-             last_prop_end = -1
-             
-             # Scan for all (property ...) blocks and find the end of the last one
-             pos = 0
-             while True:
-                 # Find start of a property
-                 p_start = symbol_block.find('(property "', pos)
-                 if p_start == -1:
-                     break
-                 
-                 # Find end of this property block (balanced parens)
-                 parens = 1
-                 p_end = -1
-                 for i in range(p_start + len('(property "'), len(symbol_block)):
-                     if symbol_block[i] == '(':
-                         parens += 1
-                     elif symbol_block[i] == ')':
-                         parens -= 1
-                         if parens == 0:
-                             p_end = i + 1
-                             break
-                 
-                 if p_end != -1:
-                     last_prop_end = p_end
-                     pos = p_end
-                 else:
-                     # Malformed property or end of block? Skip
-                     pos = p_start + 1
-
-             new_prop_line = f'    (property "{prop_name}" "{prop_value}" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27)) hide))\n'
-             
-             if last_prop_end != -1:
-                 # Insert after the last property we found
-                 symbol_block = symbol_block[:last_prop_end] + "\n" + new_prop_line.rstrip() + symbol_block[last_prop_end:]
-             else:
-                 # No properties found? Insert at beginning of symbol block (after 'symbol "Name"')
-                 # Find first newline
-                 first_newline = symbol_block.find('\n')
-                 symbol_block = symbol_block[:first_newline+1] + new_prop_line + symbol_block[first_newline+1:]
-
-    new_content = content.replace(original_block, symbol_block)
-    
+    values = dict(properties)
+    if "Value" in values and "Search" not in values:
+        values["Search"] = generate_search_value(values["Value"])
     try:
-        shutil.copy(str(lib_path), str(lib_path) + ".bak")
-    except Exception:
-        pass
-        
-    lib_path.write_text(new_content, encoding="utf-8")
-    
-    # Verify Integrity
-    if not validate_library_format(lib_path):
-        logging.error("CRITICAL: Library corruption detected after update! Restoring backup.")
-        backup = str(lib_path) + ".bak"
-        if Path(backup).exists():
-             shutil.copy(backup, str(lib_path))
+        updated = set_properties(lib_path.read_text(encoding="utf-8"), symbol_name, values)
+    except ValueError:
         return False
-        
+    lib_path.write_text(updated, encoding="utf-8", newline="\n")
     return True
+
+
+@transactional("fix: Update library part", include_models=False)
+def save_part(symbol_name, properties, transform=None):
+    if not update_symbol_properties(config.get_library().symbols, symbol_name, properties):
+        return False
+    if transform is not None and properties.get("Footprint"):
+        if not update_3d_model_transform(properties["Footprint"], transform):
+            return False
+    return True
+
+
+@transactional("chore: Remove library part")
+def remove_part(symbol):
+    if not remove_symbol_from_library(config.get_library().symbols, symbol["name"]):
+        return False
+    delete_footprint_and_model(symbol)
+    return True
+
 
 def get_footprint_filename(footprint_name: str) -> Optional[Path]:
     if ":" in footprint_name:
@@ -1039,15 +818,14 @@ def update_3d_model_transform(footprint_name: str, transform: Dict[str, float]) 
     return True
 
 def _find_sexpr_end(content: str, start_idx: int) -> int:
-    """Return the index directly after the S-expression at ``start_idx``."""
-    parens = 0
-    for i in range(start_idx, len(content)):
-        if content[i] == '(':
-            parens += 1
-        elif content[i] == ')':
-            parens -= 1
-            if parens == 0:
-                return i + 1
+    depth = 0
+    for token in re.finditer(r'"(?:\\.|[^"\\])*"|[()]|[^\s()"]+', content[start_idx:]):
+        if token.group() == "(":
+            depth += 1
+        elif token.group() == ")":
+            depth -= 1
+            if depth == 0:
+                return start_idx + token.end()
     return -1
 
 
@@ -1193,6 +971,7 @@ def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, 
     return True
 
 
+@transactional("fix: Update pin and pad mapping", include_models=False)
 def update_symbol_and_footprint_pins(
     lib_path: Path,
     symbol_name: str,
