@@ -1,16 +1,18 @@
 # Apium KiCad Library Manager
-Standalone Python/PyQt application for managing KiCad component libraries. Library data lives in separate folders or repositories.
+Is a standalone GUI for managing KiCad libraries in a [JLC Parts](https://jlcpcb.com/parts) or [LCSC](https://www.lcsc.com/) based workflow. It is designed to maintain libraries as shared git-repositories across multiple users and aims to make adding components as easy as entering their `LCSC` number.
 
-## Setup and run
-Python 3.10 or newer is required.
+### Setup and run
+[Python 3.10](https://www.python.org/downloads/) or newer is required.
 
-Windows:
+**Windows:**
 ```powershell
 ./scripts/setup.ps1
 ./.venv/Scripts/python.exe src/main.py
 ```
 
-Linux/macOS:
+---
+
+**Linux/macOS:**
 ```bash
 bash scripts/setup.sh
 .venv/bin/python src/main.py
@@ -19,10 +21,14 @@ bash scripts/setup.sh
 Installing the package also provides `apium-library-manager` and `apium-add-part` commands. Setup creates `.venv` and installs the application there.
 
 
-## Settings and multiple libraries
+### Settings and multiple libraries
 Open the settings button in the top-right corner. Add library folders, then select the active library in the dropdown immediately to the left of Settings.
 
-A library folder normally contains:
+Choose **English**, **中文（简体）** (Mandarin, simplified Chinese), **Español** or **Deutsch** under Language and save to apply the GUI language immediately. The preference is retained across launches. Translation catalogs are UTF-8 JSON files in `resource/localization` (`en.json`, `zh_CN.json`, `es.json`, `de.json`). Each English source template maps to its translated text; retain named placeholders such as `{p0}`, HTML markup and file extensions when editing a translation. KiCad property keys, electrical pin types, units and component data retain their original stored values.
+
+The `qtbase_de.qm` and `qtbase_es.qm` files provide additional standard Qt dialog translations from Qt 5.15.2, as distributed with PyQt5-Qt5. Their license notices are in `resource/localization/LICENSE.qt`. Application catalogs also translate standard Qt controls, including simplified Chinese.
+
+**A library folder contains:**
 ```text
 my-library/
   symbols/MyLibrary.kicad_sym
@@ -32,9 +38,9 @@ my-library/
 
 A `.kicad_sym` file and `.pretty` directory directly inside the folder are also supported. Folder discovery expects one of each. The settings table allows explicit paths when a folder has multiple candidates. All asset paths must be inside the registered library folder. Display name and KiCad path variable can be edited independently.
 
-Configure the displayed path variable in KiCad to point to the corresponding library root. For Apium, this remains `APIUM_LIB`; another library defaults to its symbol-library name in uppercase plus `_LIB`. Footprint references use the actual `.pretty` folder name.
+Configure the displayed path variable in KiCad to point to the corresponding library root. The path variable name is the symbol-library name in uppercase plus `_LIB`. Footprint references use the actual `.pretty` folder name.
 
-Settings are stored outside the repositories in `%APPDATA%/ApiumLibraryManager/settings.json` on Windows or `~/.config/ApiumLibraryManager/settings.json` elsewhere. Set `APIUM_MANAGER_CONFIG` to override this location. A conventional sibling `apium-kicad-library` checkout is discovered on the first run, if available; libraries can also be located elsewhere.
+Settings are stored outside the repositories in `%APPDATA%/ApiumLibraryManager/settings.json` on Windows or `~/.config/ApiumLibraryManager/settings.json` elsewhere. Set `APIUM_MANAGER_CONFIG` to override this location.
 
 
 ## Importing and editing
@@ -46,24 +52,17 @@ In Edit, **Edit Pads/Pins** provides the editable columns **Pin Number | Pin Nam
 
 Windows and dialogs can be resized and maximized. Their original start sizes are minimum sizes.
 
-## CLI
-```bash
-apium-add-part C25804 --library /path/to/my-library
-apium-add-part C25804 --library MyRegisteredLibrary --verbose
-```
 
-Without `--library`, the CLI uses the active registered library. Use `--keep-temp` to retain downloads for inspection. Failed imports return a nonzero exit status.
-
-## Tests and packaging
+### Tests and packaging
 ```bash
 python -m unittest discover -s src/tests -v
 python -m compileall -q src
 ```
 
-Run these commands with the project's virtual-environment Python. UI tests run with Qt's offscreen backend. The Windows Qt offscreen backend can crash when displaying native QMessageBox windows; tests validate those policies without displaying these boxes.
-
 Run `./scripts/build.ps1` on Windows or `bash scripts/build.sh` on macOS/Linux after setup. The build embeds application code, Qt and resources in one executable. Libraries and preferences stay external. All local staging files, PyInstaller intermediates and setuptools metadata are written under `build/`.
 
 The executable in `dist/` is named `Apium_KiCad_Library_Manager_<platform>_<architecture>`, where platform is `win`, `mac` or `linux`, and architecture is `amd64` or `arm64`. Windows adds `.exe`; macOS and Linux use no extension. Build on the target operating system and architecture; these scripts do not cross-compile. On macOS, this output is a standalone executable rather than an `.app` bundle.
 
-Use `python src/build.py --name-only` to print the expected name. Wheel and source archives can be built with `python -m build --outdir build/packages` after installing the build extras, so `dist/` remains reserved for native executables.
+
+### License
+`Apium KiCad Library Manager` is licensed under the GNU Affero General Public [License](LICENSE) version 3.
