@@ -1,3 +1,4 @@
+from apium_lib.localization import tr
 
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLabel, QApplication, QListWidgetItem, QListWidget, QGraphicsOpacityEffect
 from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QPoint
@@ -6,7 +7,7 @@ from PyQt5.QtGui import QCursor
 class CopiedTooltip(QLabel):
     """ ephemeral 'Copied!' tooltip that fades out. """
     def __init__(self, position: QPoint):
-        super().__init__("Copied!")
+        super().__init__(tr("Copied!"))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -78,13 +79,13 @@ class SearchResultWidget(QWidget):
         layout.addWidget(self.lbl_dot)
         
         # 1. MPN + Opening Bracket
-        self.lbl_pre = QLabel(f"{mpn} - [")
+        self.lbl_pre = QLabel('{p0} - ['.format(p0=mpn))
         self.lbl_pre.setTextInteractionFlags(Qt.NoTextInteraction)
         self.lbl_pre.setStyleSheet("background-color: transparent;")
         layout.addWidget(self.lbl_pre)
         
         # 2. LCSC Number (Turquoise, Underlined)
-        self.lbl_lcsc = QLabel(f"{lcsc}")
+        self.lbl_lcsc = QLabel(tr(lcsc) if lcsc == "No LCSC" else lcsc)
         self.lbl_lcsc.setStyleSheet("color: #40E0D0; text-decoration: underline; background-color: transparent;") # Turquoise
         self.lbl_lcsc.setCursor(QCursor(Qt.PointingHandCursor))
         self.lbl_lcsc.setTextInteractionFlags(Qt.NoTextInteraction)
@@ -97,7 +98,7 @@ class SearchResultWidget(QWidget):
         layout.addWidget(self.lbl_mid)
         
         # 4. JLC Link (Clickable)
-        self.lbl_jlc = QLabel("Open JLC Parts")
+        self.lbl_jlc = QLabel(tr('Open JLC Parts'))
         self.lbl_jlc.setStyleSheet("color: #1E90FF; text-decoration: underline; background-color: transparent;") # Blue, underlined
         self.lbl_jlc.setCursor(QCursor(Qt.PointingHandCursor)) # Hand cursor
         self.lbl_jlc.setTextInteractionFlags(Qt.NoTextInteraction)

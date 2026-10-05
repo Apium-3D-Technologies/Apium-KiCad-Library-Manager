@@ -1,3 +1,4 @@
+from apium_lib.localization import tr
 from typing import Dict, List
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
@@ -20,7 +21,7 @@ class EditablePinNumberItem(QGraphicsSimpleTextItem):
         self.edit_callback = edit_callback
         self.setAcceptedMouseButtons(Qt.LeftButton)
         self.setCursor(Qt.IBeamCursor)
-        self.setToolTip("Double-click to edit the pin number")
+        self.setToolTip(tr('Double-click to edit the pin number'))
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -37,7 +38,7 @@ class PadMappingDialog(QDialog):
     """Edit symbol pins and footprint pads with live previews and KiCad matching."""
     def __init__(self, symbol_body: str, footprint_path: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Edit Pads/Pins")
+        self.setWindowTitle(tr('Edit Pads/Pins'))
         self.resize(1400, 700)
         self.setMinimumSize(1400, 700)
         
@@ -73,9 +74,9 @@ class PadMappingDialog(QDialog):
         sym_layout = QVBoxLayout(sym_container)
         
         sym_header = QHBoxLayout()
-        sym_header.addWidget(QLabel("<b>Symbol Preview</b>"))
-        sym_reset = QPushButton("Reset View")
-        sym_reset.setFixedWidth(120)
+        sym_header.addWidget(QLabel(tr('<b>Symbol Preview</b>')))
+        sym_reset = QPushButton(tr('Reset View'))
+        sym_reset.setMinimumWidth(120)
         sym_reset.clicked.connect(self._reset_sym_view)
         sym_header.addWidget(sym_reset)
         sym_header.addStretch()
@@ -88,17 +89,16 @@ class PadMappingDialog(QDialog):
         table_container = QFrame()
         table_layout = QVBoxLayout(table_container)
         
-        table_layout.addWidget(QLabel("<b>Edit Pads/Pins</b>"))
+        table_layout.addWidget(QLabel(tr('<b>Edit Pads/Pins</b>')))
         hint = QLabel(
-            "Double-click numbers in either preview to edit them.\n"
-            "Mapping a pad sets the symbol pin number to its pad number (KiCad)."
+            tr('Double-click numbers in either preview to edit them.\nMapping a pad sets the symbol pin number to its pad number (KiCad).')
         )
         hint.setWordWrap(True)
         table_layout.addWidget(hint)
 
         self.table = QTableWidget()
         self.table.setColumnCount(4)
-        self.table.setHorizontalHeaderLabels(["Pin Number", "Pin Name", "Pin Mode", "Mapped Pad"])
+        self.table.setHorizontalHeaderLabels([tr('Pin Number'), tr('Pin Name'), tr('Pin Mode'), tr('Mapped Pad')])
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(
             QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
@@ -116,12 +116,12 @@ class PadMappingDialog(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
         
-        self.btn_ok = QPushButton("OK")
-        self.btn_ok.setFixedWidth(120)
+        self.btn_ok = QPushButton(tr('OK'))
+        self.btn_ok.setMinimumWidth(120)
         self.btn_ok.clicked.connect(self.accept)
         
-        self.btn_cancel = QPushButton("Cancel")
-        self.btn_cancel.setFixedWidth(120)
+        self.btn_cancel = QPushButton(tr('Cancel'))
+        self.btn_cancel.setMinimumWidth(120)
         self.btn_cancel.clicked.connect(self.reject)
         
         btn_layout.addWidget(self.btn_ok)
@@ -141,9 +141,9 @@ class PadMappingDialog(QDialog):
         fp_layout = QVBoxLayout(fp_container)
         
         fp_header = QHBoxLayout()
-        fp_header.addWidget(QLabel("<b>Footprint Preview</b>"))
-        fp_reset = QPushButton("Reset View")
-        fp_reset.setFixedWidth(120)
+        fp_header.addWidget(QLabel(tr('<b>Footprint Preview</b>')))
+        fp_reset = QPushButton(tr('Reset View'))
+        fp_reset.setMinimumWidth(120)
         fp_reset.clicked.connect(self._reset_fp_view)
         fp_header.addWidget(fp_reset)
         fp_header.addStretch()
@@ -233,7 +233,7 @@ class PadMappingDialog(QDialog):
             p_item = PadItem(pad)
             if number:  # Unnumbered mechanical pads have no electrical identity.
                 p_item.edit_number = lambda number=number: self._edit_pad_number(number)
-                p_item.setToolTip("Double-click to edit the pad number")
+                p_item.setToolTip(tr('Double-click to edit the pad number'))
             self.fp_scene.addItem(p_item)
             self.pad_items.setdefault(number, []).append(p_item)
 
@@ -252,17 +252,18 @@ class PadMappingDialog(QDialog):
                 self.original_names[pin.number] = pin.name
                 self.original_modes[pin.number] = pin.type
                 mode = QComboBox()
-                mode.addItems(PIN_MODES)
-                mode.setCurrentText(pin.type)
-                mode.currentTextChanged.connect(
-                    lambda value, row=row: self._on_mode_changed(row, value)
+                for pin_mode in PIN_MODES:
+                    mode.addItem(tr(pin_mode), pin_mode)
+                mode.setCurrentIndex(mode.findData(pin.type))
+                mode.currentIndexChanged.connect(
+                    lambda index, row=row, mode=mode: self._on_mode_changed(row, mode.itemData(index))
                 )
                 self.table.setCellWidget(row, 2, mode)
                 default_pad = pin.number if pin.number in self.pad_items else ""
                 self.mapping[pin.number] = default_pad
                 pad = QTableWidgetItem(default_pad)
                 pad.setData(Qt.UserRole, default_pad or None)
-                pad.setToolTip("Choose a pad number; this becomes the symbol pin number in KiCad")
+                pad.setToolTip(tr('Choose a pad number; this becomes the symbol pin number in KiCad'))
                 self.table.setItem(row, 3, pad)
         finally:
             self.table.blockSignals(False)
@@ -304,7 +305,7 @@ class PadMappingDialog(QDialog):
         row = self._rows_for_pin(original)[0]
         self.table.selectRow(row)
         number, ok = QInputDialog.getText(
-            self, "Edit Pin Number", "Pin Number:", QLineEdit.Normal,
+            self, tr('Edit Pin Number'), tr('Pin Number:'), QLineEdit.Normal,
             self.table.item(row, 0).text(),
         )
         if ok:
@@ -312,14 +313,14 @@ class PadMappingDialog(QDialog):
 
     def _edit_pad_number(self, original):
         number, ok = QInputDialog.getText(
-            self, "Edit Pad Number", "Pad Number:", QLineEdit.Normal,
+            self, tr('Edit Pad Number'), tr('Pad Number:'), QLineEdit.Normal,
             self._current_pad_number(original),
         )
         if not ok:
             return
         number = number.strip()
         if not self._valid_number(number):
-            QMessageBox.warning(self, "Invalid Pad Number", "Enter a nonempty pad number without quotes or parentheses.")
+            QMessageBox.warning(self, tr('Invalid Pad Number'), tr('Enter a nonempty pad number without quotes or parentheses.'))
             return
         self.pad_number_mapping[original] = number
         for item in self.pad_items[original]:
@@ -345,7 +346,7 @@ class PadMappingDialog(QDialog):
         for other_row in self._rows_for_pin(original):
             combo = self.table.cellWidget(other_row, 2)
             combo.blockSignals(True)
-            combo.setCurrentText(value)
+            combo.setCurrentIndex(combo.findData(value))
             combo.blockSignals(False)
         for item in self.pin_items[original]:
             item.pin.type = value
@@ -396,22 +397,22 @@ class PadMappingDialog(QDialog):
         """Validate final identities, allowing number swaps and existing stacked pins/pads."""
         final_pads = [self._current_pad_number(number) for number in self.pad_items if number]
         if len(final_pads) != len(set(final_pads)):
-            QMessageBox.warning(self, "Duplicate Pad Number", "Different pads cannot end with the same number.")
+            QMessageBox.warning(self, tr('Duplicate Pad Number'), tr('Different pads cannot end with the same number.'))
             return
         final_pins = {}
         for row in range(self.table.rowCount()):
             original = self.table.item(row, 0).data(Qt.UserRole)
             number = self.table.item(row, 0).text().strip()
             if not self._valid_number(number):
-                QMessageBox.warning(self, "Invalid Pin Number", "Enter a nonempty pin number without spaces, quotes or parentheses.")
+                QMessageBox.warning(self, tr('Invalid Pin Number'), tr('Enter a nonempty pin number without spaces, quotes or parentheses.'))
                 return
             if number in final_pins and final_pins[number] != original:
-                QMessageBox.warning(self, "Duplicate Pin Number", "Different pins cannot end with the same number.")
+                QMessageBox.warning(self, tr('Duplicate Pin Number'), tr('Different pins cannot end with the same number.'))
                 return
             final_pins[number] = original
             mapped = self.table.item(row, 3).text().strip()
             if mapped and (mapped not in final_pads or mapped != number):
-                QMessageBox.warning(self, "Invalid Pad Mapping", f"Pin {number}: choose an existing pad number or clear Mapped Pad.")
+                QMessageBox.warning(self, tr('Invalid Pad Mapping'), tr('Pin {p0}: choose an existing pad number or clear Mapped Pad.', p0=number))
                 return
         super().accept()
 

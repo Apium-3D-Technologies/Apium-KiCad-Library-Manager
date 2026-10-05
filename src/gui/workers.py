@@ -1,3 +1,4 @@
+from apium_lib.localization import tr
 
 import logging
 import shutil
@@ -33,7 +34,7 @@ class SearchWorker(QThread):
 
     def run(self):
         try:
-            logging.info(f"Searching for part: {self.lcsc}")
+            logging.info('Searching for part: {p0}'.format(p0=self.lcsc))
             
             target_lcsc = self.lcsc
             
@@ -43,10 +44,10 @@ class SearchWorker(QThread):
                 from ..lcsc_api import search_lcsc_by_keyword
                 found_lcsc = search_lcsc_by_keyword(self.lcsc)
                 if found_lcsc:
-                    logging.info(f"  Resolved keyword '{self.lcsc}' to LCSC: {found_lcsc}")
+                    logging.info("  Resolved keyword '{p0}' to LCSC: {p1}".format(p0=self.lcsc, p1=found_lcsc))
                     target_lcsc = found_lcsc
                 else:
-                    raise Exception(f"Could not find any part matching '{self.lcsc}'")
+                    raise Exception(tr("Could not find any part matching '{p0}'", p0=self.lcsc))
 
             part_info = fetch_part_info(target_lcsc)
             
@@ -55,7 +56,7 @@ class SearchWorker(QThread):
             
             self.finished.emit(target_lcsc, part_info, validation_result)
         except Exception as e:
-            logging.error(f"Search failed: {e}")
+            logging.error(tr('Search failed: {p0}', p0=e))
             self.error.emit(str(e))
 
 
@@ -102,7 +103,7 @@ class AddPartWorker(QThread):
                 if self.temp_dir.exists():
                     shutil.rmtree(self.temp_dir)
             except Exception as e:
-                logging.warning(f"Failed to cleanup temp dir: {e}")
+                logging.warning('Failed to cleanup temp dir: {p0}'.format(p0=e))
 
 class UpdateGeometryWorker(QThread):
     finished = pyqtSignal(bool, str)
@@ -146,10 +147,10 @@ class UpdateGeometryWorker(QThread):
                     from ..lcsc_api import search_lcsc_by_keyword
                     found = search_lcsc_by_keyword(real_ref_lcsc)
                     if found:
-                        self.log_message.emit(f"Resolved '{self.ref_lcsc}' to {found}")
+                        self.log_message.emit(tr("Resolved '{p0}' to {p1}", p0=self.ref_lcsc, p1=found))
                         real_ref_lcsc = found
                     else:
-                        raise Exception(f"Could not find reference part for '{self.ref_lcsc}'")
+                        raise Exception(tr("Could not find reference part for '{p0}'", p0=self.ref_lcsc))
 
                 from ..part_processor import update_part_geometry
 
@@ -170,5 +171,5 @@ class UpdateGeometryWorker(QThread):
                 if self.temp_dir.exists():
                     shutil.rmtree(self.temp_dir)
             except Exception as e:
-                logging.warning(f"Failed to cleanup temp dir: {e}")
+                logging.warning('Failed to cleanup temp dir: {p0}'.format(p0=e))
 

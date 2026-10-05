@@ -1,3 +1,4 @@
+from apium_lib.localization import display_name, display_property_value, tr
 
 
 from PyQt5.QtCore import Qt
@@ -31,24 +32,24 @@ class RemoveTab(QWidget):
         
         title_font = QFont("Century Gothic", 12)
         title_font.setBold(True)
-        title_label = QLabel("Remove Component")
+        title_label = QLabel(tr('Remove Component'))
         title_label.setFont(title_font)
         layout.addWidget(title_label)
 
         # Search Controls
         self.search_field = QLineEdit()
-        self.search_field.setPlaceholderText("Search...")
-        self.search_btn = QPushButton("Search")
+        self.search_field.setPlaceholderText(tr('Search...'))
+        self.search_btn = QPushButton(tr('Search'))
         self.search_btn.setEnabled(False)
         self.search_clear_btn = QPushButton("x")
         self.search_clear_btn.setFixedWidth(30)
 
-        self.search_unit_btn = QPushButton("Add Unit")
-        self.search_unit_btn.setToolTip("Open helper keypad to add search terms")
+        self.search_unit_btn = QPushButton(tr('Add Unit'))
+        self.search_unit_btn.setToolTip(tr('Open helper keypad to add search terms'))
         self.search_unit_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
-        self.search_unit_btn.setFixedWidth(85) # Increased from 70 for better visibility
+        self.search_unit_btn.setMinimumWidth(85) # Increased from 70 for better visibility
 
-        self.auto_search_switch = QCheckBox("Auto Search")
+        self.auto_search_switch = QCheckBox(tr('Auto Search'))
         self.auto_search_switch.setChecked(True)
 
         search_layout = QHBoxLayout()
@@ -76,7 +77,7 @@ class RemoveTab(QWidget):
         layout.addWidget(self.details_scroll)
 
         # Remove Button
-        self.remove_btn = QPushButton("Remove Selected")
+        self.remove_btn = QPushButton(tr('Remove Selected'))
         self.remove_btn.setEnabled(False)
         layout.addWidget(self.remove_btn)
 
@@ -147,7 +148,7 @@ class RemoveTab(QWidget):
         dup_map = get_duplicate_status(results)
 
         if not results:
-            self.status_label.setText("No matching components found.")
+            self.status_label.setText(tr('No matching components found.'))
             return
 
         for sym in results:
@@ -169,7 +170,7 @@ class RemoveTab(QWidget):
             self.list_widget.setItemWidget(item, widget)
             item.setData(Qt.UserRole, sym)
             
-        self.status_label.setText(f"{len(results)} component(s) found.")
+        self.status_label.setText(tr('{p0} component(s) found.', p0=len(results)))
 
     def _on_select_component(self, current, previous):
         self.details_label.setText("")
@@ -178,12 +179,12 @@ class RemoveTab(QWidget):
             return
         sym = current.data(Qt.UserRole)
         # Styled details using HTML equivalent to Add Tab for consistency (simplified)
-        details = f"<span style='font-weight:bold;'>Name:</span> {sym['name']}<br>"
-        details += f"<span style='font-weight:bold;'>MPN:</span> {sym.get('mpn', '')}<br>"
-        details += f"<span style='font-weight:bold;'>LCSC:</span> {sym.get('lcsc', '')}<br>"
-        details += "<br><span style='font-weight:bold;'>Properties:</span><br>"
+        details = tr("<span style='font-weight:bold;'>Name:</span> {p0}<br>", p0=sym['name'])
+        details += tr("<span style='font-weight:bold;'>MPN:</span> {p0}<br>", p0=sym.get('mpn', ''))
+        details += tr("<span style='font-weight:bold;'>LCSC:</span> {p0}<br>", p0=sym.get('lcsc', ''))
+        details += tr("<br><span style='font-weight:bold;'>Properties:</span><br>")
         for k, v in sym.get("properties", {}).items():
-            details += f"<span style='font-weight:bold;'>{k}:</span> {v}<br>"
+            details += "<span style='font-weight:bold;'>{p0}:</span> {p1}<br>".format(p0=display_name(k), p1=display_property_value(k, v))
         self.details_label.setText(details)
         self.remove_btn.setEnabled(True)
         self.details_scroll.verticalScrollBar().setValue(0)
@@ -205,14 +206,14 @@ class RemoveTab(QWidget):
                 try:
                     content = config.get_library().symbols.read_text(encoding="utf-8")
                     if not content.strip().startswith("(kicad_symbol_lib") or len(content.strip()) < 30:
-                        error_msg = "Symbol library file is invalid!"
+                        error_msg = tr('Symbol library file is invalid!')
                 except Exception as e:
-                    error_msg = f"Error reading symbol file: {e}"
+                    error_msg = tr('Error reading symbol file: {p0}', p0=e)
                     
                 if error_msg:
                     self.status_label.setText(error_msg)
                 else:
-                    self.status_label.setText(f"✓ Component '{sym['name']}' removed.")
+                    self.status_label.setText(tr("✓ Component '{p0}' removed.", p0=sym['name']))
                 
                 # Update List
                 self.list_widget.takeItem(self.list_widget.currentRow())
@@ -222,4 +223,4 @@ class RemoveTab(QWidget):
                 else:
                     self.list_widget.setCurrentItem(None)
             else:
-                self.status_label.setText("Error: Could not remove symbol.")
+                self.status_label.setText(tr('Error: Could not remove symbol.'))

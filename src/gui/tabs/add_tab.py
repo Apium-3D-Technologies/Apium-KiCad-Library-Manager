@@ -1,3 +1,4 @@
+from apium_lib.localization import display_name, tr
 
 
 from typing import Optional
@@ -52,17 +53,17 @@ class AddTab(QWidget):
         
         title_font = QFont("Century Gothic", 12)
         title_font.setBold(True)
-        title_label = QLabel("Add a Component")
+        title_label = QLabel(tr('Add a Component'))
         title_label.setFont(title_font)
         layout.addWidget(title_label)
 
         # JLC No. / LCSC
         jlcpcb_layout = QHBoxLayout()
-        jlcpcb_label = QLabel("JLC No. / LCSC:")
+        jlcpcb_label = QLabel(tr('JLC No. / LCSC:'))
         jlcpcb_label.setStyleSheet("font-weight: bold;")
-        jlcpcb_label.setFixedWidth(120)
+        jlcpcb_label.setMinimumWidth(120)
         self.jlcpcb_entry = QLineEdit()
-        self.jlcpcb_entry.setPlaceholderText("e.g. C137099")
+        self.jlcpcb_entry.setPlaceholderText(tr('e.g. C137099'))
         self.jlcpcb_clear_btn = QPushButton("x")
         self.jlcpcb_clear_btn.setFixedWidth(30)
         jlcpcb_layout.addWidget(jlcpcb_label)
@@ -72,11 +73,11 @@ class AddTab(QWidget):
 
         # Mfr. Part No.
         mfr_layout = QHBoxLayout()
-        mfr_label = QLabel("MPN / Part-Nr:")
+        mfr_label = QLabel(tr('MPN / Part-Nr:'))
         mfr_label.setStyleSheet("font-weight: bold;")
-        mfr_label.setFixedWidth(120)
+        mfr_label.setMinimumWidth(120)
         self.mfr_entry = QLineEdit()
-        self.mfr_entry.setPlaceholderText("e.g. RC1210FR-07220RL")
+        self.mfr_entry.setPlaceholderText(tr('e.g. RC1210FR-07220RL'))
         self.mfr_clear_btn = QPushButton("x")
         self.mfr_clear_btn.setFixedWidth(30)
         mfr_layout.addWidget(mfr_label)
@@ -86,11 +87,11 @@ class AddTab(QWidget):
 
         # JLC Parts Link
         link_layout = QHBoxLayout()
-        self.link_label = ClickableLabel("JLC Parts Link:", "https://jlcpcb.com/parts")
+        self.link_label = ClickableLabel(tr('JLC Parts Link:'), "https://jlcpcb.com/parts")
         self.link_label.setStyleSheet("font-weight: bold; color: #4a90e2;") # Link color also bold
-        self.link_label.setFixedWidth(120)
+        self.link_label.setMinimumWidth(120)
         self.link_entry = QLineEdit()
-        self.link_entry.setPlaceholderText("e.g. https://jlcpcb.com/partdetail/...")
+        self.link_entry.setPlaceholderText(tr('e.g. https://jlcpcb.com/partdetail/...'))
         self.link_clear_btn = QPushButton("x")
         self.link_clear_btn.setFixedWidth(30)
         link_layout.addWidget(self.link_label)
@@ -109,9 +110,9 @@ class AddTab(QWidget):
         value_layout = QHBoxLayout()
         
         # Reference Field
-        ref_label = QLabel("Reference:")
+        ref_label = QLabel(tr('Reference:'))
         ref_label.setStyleSheet("font-weight: bold;")
-        ref_label.setFixedWidth(80)
+        ref_label.setMinimumWidth(80)
         self.ref_entry = QLineEdit()
         self.ref_entry.setPlaceholderText("U")
         self.ref_entry.setEnabled(False) # Enabled after search
@@ -121,16 +122,16 @@ class AddTab(QWidget):
         value_layout.addSpacing(20)
 
         # Value Field
-        value_label = QLabel("Value:")
+        value_label = QLabel(tr('Value:'))
         value_label.setStyleSheet("font-weight: bold;")
-        value_label.setFixedWidth(60) # Smaller fixed width
+        value_label.setMinimumWidth(60) # Smaller fixed width
         self.value_entry = QLineEdit()
-        self.value_entry.setPlaceholderText("Component Value")
+        self.value_entry.setPlaceholderText(tr('Component Value'))
         self.value_entry.setEnabled(False)
         
         # Add Unit Button
-        self.add_unit_btn = QPushButton("Add Unit")
-        self.add_unit_btn.setFixedWidth(80)
+        self.add_unit_btn = QPushButton(tr('Add Unit'))
+        self.add_unit_btn.setMinimumWidth(80)
         self.add_unit_btn.setEnabled(False)
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
         
@@ -162,7 +163,7 @@ class AddTab(QWidget):
         layout.addWidget(self.validation_label)
 
         # Info Display area (Boxed)
-        self.info_group = QGroupBox("Part Details")
+        self.info_group = QGroupBox(tr('Part Details'))
         info_layout = QVBoxLayout(self.info_group)
         info_layout.setContentsMargins(10, 15, 10, 10) # Add padding inside box
         
@@ -175,16 +176,16 @@ class AddTab(QWidget):
         info_layout.addWidget(self.info_scroll)
         
         # Reference Part Section (Advanced)
-        self.ref_group = QGroupBox("Advanced: Use Geometry from Reference Parts")
+        self.ref_group = QGroupBox(tr('Advanced: Use Geometry from Reference Parts'))
         self.ref_group.setCheckable(True)
         self.ref_group.setChecked(False)
         ref_layout = QVBoxLayout(self.ref_group)
         
-        self.btn_select_refs = QPushButton("Select Geometries")
+        self.btn_select_refs = QPushButton(tr('Select Geometries'))
         self.btn_select_refs.clicked.connect(self._show_ref_dialog)
         ref_layout.addWidget(self.btn_select_refs)
         
-        self.lbl_ref_status = QLabel("Using Target (Default)")
+        self.lbl_ref_status = QLabel(tr('Using Target (Default)'))
         self.lbl_ref_status.setStyleSheet("color: #808080; font-style: italic;")
         ref_layout.addWidget(self.lbl_ref_status)
         
@@ -195,11 +196,11 @@ class AddTab(QWidget):
         # Action Buttons
         button_layout = QHBoxLayout()
         button_layout.addStretch()
-        self.search_btn = QPushButton("Search")
+        self.search_btn = QPushButton(tr('Search'))
         self.search_btn.setEnabled(False)
-        self.add_btn = QPushButton("Add")
+        self.add_btn = QPushButton(tr('Add'))
         self.add_btn.setEnabled(False)
-        self.add_edit_btn = QPushButton("Add && Edit")
+        self.add_edit_btn = QPushButton(tr('Add && Edit'))
         self.add_edit_btn.setEnabled(False)
         
         button_layout.addWidget(self.search_btn)
@@ -207,7 +208,7 @@ class AddTab(QWidget):
         button_layout.addWidget(self.add_edit_btn)
         
         # Manual Import Button
-        self.manual_import_btn = QPushButton("Import Manually...")
+        self.manual_import_btn = QPushButton(tr('Import Manually...'))
         self.manual_import_btn.clicked.connect(self._show_manual_import_dialog)
         button_layout.addWidget(self.manual_import_btn)
         
@@ -353,16 +354,16 @@ class AddTab(QWidget):
             
             if lcsc and lcsc in existing_lcsc:
                 duplicate_found = True
-                match_msg = f"LCSC '{lcsc}'"
+                match_msg = tr("LCSC '{p0}'", p0=lcsc)
             elif input_value in existing_mpn: # Assuming input_value is MPN if not LCSC
                 duplicate_found = True
-                match_msg = f"MPN '{input_value}'"
+                match_msg = tr("MPN '{p0}'", p0=input_value)
                 
             if duplicate_found:
                 reply = QMessageBox.question(
                     self, 
-                    "Duplicate Component", 
-                    f"Component matching {match_msg} already exists in the library.\n\nDo you want to fetch it anyway?",
+                    tr('Duplicate Component'),
+                    tr('Component matching {p0} already exists in the library.\n\nDo you want to fetch it anyway?', p0=match_msg),
                     QMessageBox.Yes | QMessageBox.No, 
                     QMessageBox.No
                 )
@@ -371,14 +372,14 @@ class AddTab(QWidget):
         except Exception as e:
             # Don't block search if library check fails, just log/print
             import logging
-            logging.warning(f"Failed to check for duplicates: {e}")
+            logging.warning('Failed to check for duplicates: {p0}'.format(p0=e))
 
         if not lcsc:
              # Assume it's a keyword/MPN search if it's not a direct LCSC or URL
              lcsc = input_value.strip()
             
         self._set_controls_enabled(False)
-        self._set_status("Searching...")
+        self._set_status(tr('Searching...'))
         self._show_progress(True)
         
         self.worker = SearchWorker(lcsc)
@@ -394,23 +395,20 @@ class AddTab(QWidget):
         # Validation Message
         if validation_result:
             if not validation_result.get("valid", True):
-                warning = validation_result.get("warning", "Unknown footprint issue")
+                warning = validation_result.get("warning") or tr("Unknown footprint issue")
                 if not validation_result.get("geometry_available", True):
                     self.ref_group.setChecked(True)
                     self.ref_group.setEnabled(True)
                     self.btn_select_refs.setEnabled(True)
                     self.validation_label.setText(
-                        f"<span style='color:red;'>{warning}<br>"
-                        "Select Geometries is now enabled. Enter an LCSC part "
-                        "number to use its Symbol, Footprint, and 3D Model.</span>"
+                        tr("<span style='color:red;'>{p0}<br>Select Geometries is now enabled. Enter an LCSC part number to use its Symbol, Footprint, and 3D Model.</span>", p0=warning)
                     )
                 else:
                     self.validation_label.setText(
-                        f"<span style='color:red;'>{warning}<br>"
-                        "You may want to look for an alternative part.</span>"
+                        tr("<span style='color:red;'>{p0}<br>You may want to look for an alternative part.</span>", p0=warning)
                     )
             else:
-                self.validation_label.setText(f"<span style='color:green;'>Footprint Pads OK</span>")
+                self.validation_label.setText(tr("<span style='color:green;'>Footprint Pads OK</span>"))
         else:
             self.validation_label.setText("")
 
@@ -456,11 +454,11 @@ class AddTab(QWidget):
             # Helper for Type color
             basic_info = info.get("basic", "Unknown")
             if basic_info == "Basic":
-                type_html = "<span style='color:#4caf50; font-weight:bold;'>Basic</span>"
+                type_html = tr("<span style='color:#4caf50; font-weight:bold;'>Basic</span>")
             elif basic_info == "Extended":
-                type_html = "<span style='color:#ff9800; font-weight:bold;'>Extended</span>"
+                type_html = tr("<span style='color:#ff9800; font-weight:bold;'>Extended</span>")
             else:
-                type_html = basic_info
+                type_html = tr(basic_info)
 
             # Add rows
             fields = {
@@ -473,12 +471,12 @@ class AddTab(QWidget):
                 "Stock": info.get("stock"),
                 "Price": info.get("price"),
                 "Category": info.get("category"),
-                "Datasheet": f"<a href='{info.get('datasheet')}'>Link</a>" if info.get("datasheet") else ""
+                "Datasheet": f"<a href='{info.get('datasheet')}'>{tr('Link')}</a>" if info.get("datasheet") else ""
             }
             
             for label, val in fields.items():
                 if val:
-                    html += f"<tr><td class='label'>{label}:</td><td class='value'>{val}</td></tr>"
+                    html += f"<tr><td class='label'>{display_name(label)}:</td><td class='value'>{val}</td></tr>"
             
             html += "</table>"
             return html
@@ -508,7 +506,7 @@ class AddTab(QWidget):
         self._ref_sources["model"] = sources.get("model")
         
         self._update_button_states()
-        self._set_status(f"Part found: {mpn}", "success")
+        self._set_status(tr('Part found: {p0}', p0=mpn), 'success')
 
     def _guess_reference(self, description: str, mpn: str, category: str = "") -> str:
         """Guess KiCad reference designator from category/description/MPN."""
@@ -551,7 +549,7 @@ class AddTab(QWidget):
     def _on_search_error(self, error_msg: str):
         self._show_progress(False)
         self._set_controls_enabled(True)
-        self._set_status(f"Search failed: {error_msg}", "error")
+        self._set_status(tr('Search failed: {p0}', p0=error_msg), 'error')
         self.info_label.setText("")
 
 
@@ -569,11 +567,11 @@ class AddTab(QWidget):
         existing_mpn = {s.get("mpn") for s in symbols if s.get("mpn")}
         
         if self.current_lcsc in existing_lcsc:
-             if QMessageBox.question(self, "Duplicate", f"LCSC '{self.current_lcsc}' already exists. Add anyway?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.No:
+             if QMessageBox.question(self, tr('Duplicate'), tr("LCSC '{p0}' already exists. Add anyway?", p0=self.current_lcsc), QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.No:
                  return
 
         if self.part_info and self.part_info.get("mpn") in existing_mpn:
-            if QMessageBox.question(self, "Duplicate", f"MPN '{self.part_info['mpn']}' already exists. Add anyway?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.No:
+            if QMessageBox.question(self, tr('Duplicate'), tr("MPN '{p0}' already exists. Add anyway?", p0=self.part_info['mpn']), QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.No:
                  return
 
         user_value = self.value_entry.text().strip()
@@ -581,7 +579,7 @@ class AddTab(QWidget):
 
     def _run_add_worker(self, user_value: str, patch_confirmed: Optional[bool] = None):
         self._set_controls_enabled(False)
-        self._set_status("Adding component...", "info")
+        self._set_status(tr('Adding component...'), 'info')
         self._show_progress(True)
         ref_srcs = self._get_reference_sources()
         user_ref = self.ref_entry.text().strip() or "U"
@@ -607,31 +605,29 @@ class AddTab(QWidget):
             return
             
         if success:
-            self._set_status(f"Successfully added: {result_msg}", "success")
+            self._set_status(tr('Successfully added: {p0}', p0=result_msg), 'success')
             
             # Emit signal for Main Window to handle
             self.component_added.emit(result_msg, self._edit_requested)
             
             self._clear_all_fields()
         else:
-            self._set_status(f"Failed to add part: {result_msg}", "error")
+            self._set_status(tr('Failed to add part: {p0}', p0=result_msg), 'error')
         self._set_controls_enabled(True)
         self._update_button_states()
 
     def _handle_patch_confirmation(self):
         msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("Footprint Patching Required")
-        msg_box.setText("The downloaded footprint has unnumbered pads (empty pad numbers).")
+        msg_box.setWindowTitle(tr('Footprint Patching Required'))
+        msg_box.setText(tr('The downloaded footprint has unnumbered pads (empty pad numbers).'))
         msg_box.setInformativeText(
-            "<b>Auto-Match</b>: Automatically numbers pads spatially (left-to-right, top-to-bottom). Recommended for 2-pin parts.<br>"
-            "<b>Add As-Is</b>: Keeps pads unnumbered. Ratsnest lines might not show in PCB Editor.<br>"
-            "<b>Cancel</b>: Abort adding this part."
+            tr('<b>Auto-Match</b>: Automatically numbers pads spatially (left-to-right, top-to-bottom). Recommended for 2-pin parts.<br><b>Add As-Is</b>: Keeps pads unnumbered. Ratsnest lines might not show in PCB Editor.<br><b>Cancel</b>: Abort adding this part.')
         )
         msg_box.setIcon(QMessageBox.Warning)
         
-        btn_auto = msg_box.addButton("Auto-Match", QMessageBox.YesRole)
-        btn_asis = msg_box.addButton("Add As-Is", QMessageBox.NoRole)
-        btn_cancel = msg_box.addButton("Cancel", QMessageBox.RejectRole)
+        btn_auto = msg_box.addButton(tr('Auto-Match'), QMessageBox.YesRole)
+        btn_asis = msg_box.addButton(tr('Add As-Is'), QMessageBox.NoRole)
+        btn_cancel = msg_box.addButton(tr('Cancel'), QMessageBox.RejectRole)
         
         msg_box.exec_()
         
@@ -643,7 +639,7 @@ class AddTab(QWidget):
         elif clicked_button == btn_asis:
             self._run_add_worker(user_value, patch_confirmed=False)
         else:
-            self._set_status("Add cancelled by user.", "info")
+            self._set_status(tr('Add cancelled by user.'), 'info')
             self._set_controls_enabled(True)
             self._update_button_states()
 
@@ -664,18 +660,18 @@ class AddTab(QWidget):
 
         if self._ref_sources["symbol"]: 
             part = self._ref_sources["symbol"]
-            active.append(f"Symbol [{_fmt_link(part)}]")
+            active.append(tr('Symbol [{p0}]', p0=_fmt_link(part)))
         if self._ref_sources["footprint"]: 
             part = self._ref_sources["footprint"]
-            active.append(f"Footprint [{_fmt_link(part)}]")
+            active.append(tr('Footprint [{p0}]', p0=_fmt_link(part)))
         if self._ref_sources["model"]: 
             part = self._ref_sources["model"]
-            active.append(f"3D Model [{_fmt_link(part)}]")
+            active.append(tr('3D Model [{p0}]', p0=_fmt_link(part)))
         
         if active:
             # "Active References:" in Red, Rest in White
             content = ", ".join(active)
-            html = f"<span style='color: #d9534f; font-weight: bold;'>Active References:</span> <span style='color: white;'>{content}</span>"
+            html = tr("<span style='color: #d9534f; font-weight: bold;'>Active References:</span> <span style='color: white;'>{p0}</span>", p0=content)
             
             self.lbl_ref_status.setText(html)
             self.lbl_ref_status.setTextFormat(Qt.RichText)
@@ -683,7 +679,7 @@ class AddTab(QWidget):
             # Clear previous stylesheet to let HTML styling take precedence without inheritance issues
             self.lbl_ref_status.setStyleSheet("") 
         else:
-            self.lbl_ref_status.setText("Using Target (Default)")
+            self.lbl_ref_status.setText(tr('Using Target (Default)'))
             self.lbl_ref_status.setStyleSheet("color: #808080; font-style: italic;")
 
     def _get_reference_sources(self) -> dict:
@@ -740,7 +736,7 @@ class AddTab(QWidget):
             
             # Show progress
             self._set_controls_enabled(False)
-            self._set_status("Importing manual part...", "info")
+            self._set_status(tr('Importing manual part...'), 'info')
             self._show_progress(True)
             self.progress.setRange(0, 0) # Indeterminate
             
@@ -769,13 +765,13 @@ class AddTab(QWidget):
                     )
                 
                 if success:
-                    self._set_status(f"Successfully manually imported: {part_id}", "success")
+                    self._set_status(tr('Successfully manually imported: {p0}', p0=part_id), 'success')
                     self.component_added.emit(part_id, False)
                 else:
-                    self._set_status(f"Failed to import {part_id}", "error")
+                    self._set_status(tr('Failed to import {p0}', p0=part_id), 'error')
                     
             except Exception as e:
-                self._set_status(f"Error during import: {e}", "error")
+                self._set_status(tr('Error during import: {p0}', p0=e), 'error')
                 
             self._library_operation_active = False
             self._show_progress(False)

@@ -1,4 +1,5 @@
 """Persistent application preferences and operation-scoped library paths."""
+from apium_lib.localization import LANGUAGES, tr
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -30,26 +31,26 @@ class LibraryPaths:
         symbols = sorted(root.glob("symbols/*.kicad_sym")) + sorted(root.glob("*.kicad_sym"))
         footprints = sorted(root.glob("footprints/*.pretty")) + sorted(root.glob("*.pretty"))
         if len(symbols) != 1 or len(footprints) != 1:
-            raise ValueError("Choose a library folder containing exactly one .kicad_sym file and one .pretty folder (directly or in symbols/ and footprints/).")
+            raise ValueError(tr('Choose a library folder containing exactly one .kicad_sym file and one .pretty folder (directly or in symbols/ and footprints/).'))
         alias = symbols[0].stem
         variable = re.sub(r"[^A-Z0-9_]", "_", alias.upper()) + "_LIB"
         return cls(name or alias, root, symbols[0], footprints[0], root / "3dmodels", variable)
 
     def validate(self):
         if not self.name.strip():
-            raise ValueError("Each library needs a name.")
+            raise ValueError(tr('Each library needs a name.'))
         if not self.root.is_dir() or not self.symbols.is_file() or not self.footprints.is_dir():
-            raise ValueError(f"Library '{self.name}' has missing paths.")
+            raise ValueError(tr("Library '{p0}' has missing paths.", p0=self.name))
         if self.symbols.suffix != ".kicad_sym" or self.footprints.suffix != ".pretty":
-            raise ValueError("Select a .kicad_sym file and a .pretty folder.")
+            raise ValueError(tr('Select a .kicad_sym file and a .pretty folder.'))
         for path in (self.symbols, self.footprints, self.models):
             if not path.resolve().is_relative_to(self.root.resolve()):
-                raise ValueError("Library assets must be inside their library folder.")
+                raise ValueError(tr('Library assets must be inside their library folder.'))
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", self.model_variable):
-            raise ValueError("KiCad path variables must contain uppercase letters, digits or underscores.")
+            raise ValueError(tr('KiCad path variables must contain uppercase letters, digits or underscores.'))
         content = self.symbols.read_text(encoding="utf-8")
         if not content.lstrip().startswith("(kicad_symbol_lib"):
-            raise ValueError(f"'{self.symbols.name}' is not a KiCad symbol library.")
+            raise ValueError(tr("'{p0}' is not a KiCad symbol library.", p0=self.symbols.name))
 
     @property
     def symbol_name(self):
@@ -83,14 +84,14 @@ class AppSettings:
         return next((library for library in self.libraries if str(library.root) == self.active_root), self.libraries[0] if self.libraries else None)
 
     def validate(self):
-        if self.language != "English":
-            raise ValueError("English is currently the only supported language.")
+        if self.language not in LANGUAGES:
+            raise ValueError(tr("Select a supported language."))
         roots, names = set(), set()
         for library in self.libraries:
             library.validate()
             root = os.path.normcase(str(library.root))
             if root in roots or library.name.casefold() in names:
-                raise ValueError("Library names and folders must be unique.")
+                raise ValueError(tr('Library names and folders must be unique.'))
             roots.add(root)
             names.add(library.name.casefold())
         if self.libraries and self.active_root not in {str(lib.root) for lib in self.libraries}:
@@ -127,7 +128,7 @@ class SettingsStore:
             libraries=[LibraryPaths.from_dict(item) for item in data.get("libraries", [])],
             active_root=data.get("active_root", ""),
         )
-        if settings.language != "English": settings.language = "English"
+        if settings.language not in LANGUAGES: settings.language = "English"
         return settings
 
     def save(self, settings):
@@ -156,7 +157,7 @@ def set_active_library(library):
 def get_library():
     library = _operation_library.get() or _selected
     if library is None:
-        raise ValueError("Select a library in Settings before using library operations.")
+        raise ValueError(tr('Select a library in Settings before using library operations.'))
     return library
 
 

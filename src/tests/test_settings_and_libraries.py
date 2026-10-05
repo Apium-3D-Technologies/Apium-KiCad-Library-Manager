@@ -130,7 +130,7 @@ class SettingsLibraryTests(unittest.TestCase):
 
     def test_settings_dialog_theme_and_language(self):
         dialog=SettingsDialog(self.settings)
-        self.assertEqual(dialog.language.count(),1)
+        self.assertEqual(dialog.language.count(),4)
         self.assertEqual(dialog.language.currentText(),"English")
         dialog.theme_switch.setChecked(True)
         result=dialog.read_settings()

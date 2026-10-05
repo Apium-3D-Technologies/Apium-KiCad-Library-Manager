@@ -1,3 +1,4 @@
+from apium_lib.localization import install_language, tr
 
 import logging
 from pathlib import Path
@@ -29,8 +30,9 @@ class ApiumLibraryManager(QMainWindow):
         except (OSError, ValueError, KeyError, TypeError) as error:
             logging.error("Could not load settings: %s", error)
             self.settings = config.AppSettings()
+        install_language(QApplication.instance(), self.settings.language)
         config.set_active_library(self.settings.active_library)
-        self.setWindowTitle("Apium KiCad Library Manager")
+        self.setWindowTitle(tr('Apium KiCad Library Manager'))
         self.resize(1050, 800)
         self.setMinimumSize(1050, 800)
 
@@ -48,6 +50,10 @@ class ApiumLibraryManager(QMainWindow):
     def _create_widgets(self):
         """Initialize the tabbed interface."""
         self.tabs = QTabWidget()
+        # Selected tabs are bold in the theme; reserve that width for all labels.
+        tab_font = self.tabs.tabBar().font()
+        tab_font.setBold(True)
+        self.tabs.tabBar().setFont(tab_font)
         self.setCentralWidget(self.tabs)
         
         corner = QWidget()
@@ -55,11 +61,11 @@ class ApiumLibraryManager(QMainWindow):
         controls.setContentsMargins(0, 0, 6, 0)
         self.library_selector = QComboBox()
         self.library_selector.setMinimumWidth(180)
-        self.library_selector.setToolTip("Active library for all operations")
+        self.library_selector.setToolTip(tr('Active library for all operations'))
         self.library_selector.currentIndexChanged.connect(self._on_library_changed)
         self.settings_button = QToolButton()
-        self.settings_button.setAccessibleName("Settings")
-        self.settings_button.setToolTip("Settings")
+        self.settings_button.setAccessibleName(tr('Settings'))
+        self.settings_button.setToolTip(tr('Settings'))
         self.settings_button.setIconSize(QSize(24, 24))
         self.settings_button.clicked.connect(self._open_settings)
         controls.addWidget(self.library_selector)
@@ -72,9 +78,9 @@ class ApiumLibraryManager(QMainWindow):
         self.edit_tab = EditTab()
         
         # Add to TabWidget
-        self.tabs.addTab(self.add_tab, "Add")
-        self.tabs.addTab(self.remove_tab, "Remove")
-        self.tabs.addTab(self.edit_tab, "Edit")
+        self.tabs.addTab(self.add_tab, tr('Add'))
+        self.tabs.addTab(self.remove_tab, tr('Remove'))
+        self.tabs.addTab(self.edit_tab, tr('Edit'))
         
         self.tabs.currentChanged.connect(self._on_tab_changed)
         
@@ -312,7 +318,7 @@ class ApiumLibraryManager(QMainWindow):
         if index < 0: return
         if self._busy():
             self._populate_libraries()
-            self.statusBar().showMessage("Wait for the current operation before switching libraries.")
+            self.statusBar().showMessage(tr('Wait for the current operation before switching libraries.'))
             return
         previous = self.settings.active_root
         self.settings.active_root = self.library_selector.itemData(index)
@@ -328,20 +334,35 @@ class ApiumLibraryManager(QMainWindow):
 
     def _open_settings(self):
         if self._busy():
-            self.statusBar().showMessage("Wait for the current operation before changing settings.")
+            self.statusBar().showMessage(tr('Wait for the current operation before changing settings.'))
             return
         dialog = SettingsDialog(self.settings, self)
         if dialog.exec_() == QDialog.Accepted:
             try:
                 self.settings_store.save(dialog.result_settings)
             except (OSError, ValueError) as error:
-                self.statusBar().showMessage("Could not save settings: " + str(error))
+                self.statusBar().showMessage(tr('Could not save settings: ') + str(error))
                 return
+            language_changed = self.settings.language != dialog.result_settings.language
             self.settings = dialog.result_settings
+            if language_changed:
+                self._change_language()
             config.set_active_library(self.settings.active_library)
             self._populate_libraries()
             self._apply_theme()
             self._refresh_library()
+
+    def _change_language(self):
+        """Rebuild idle tabs so every static label uses the selected language."""
+        index = self.tabs.currentIndex()
+        previous = self.takeCentralWidget()
+        install_language(QApplication.instance(), self.settings.language)
+        self._create_widgets()
+        self.setWindowTitle(tr('Apium KiCad Library Manager'))
+        self.tabs.blockSignals(True)
+        self.tabs.setCurrentIndex(index)
+        self.tabs.blockSignals(False)
+        previous.deleteLater()
 
     def _refresh_library(self):
         library = self.settings.active_library
@@ -356,12 +377,12 @@ class ApiumLibraryManager(QMainWindow):
             self.tabs.setTabEnabled(index, usable)
             self.tabs.widget(index).setEnabled(usable)
         if not usable:
-            if not library: self.statusBar().showMessage("Open Settings to add a library folder.")
+            if not library: self.statusBar().showMessage(tr('Open Settings to add a library folder.'))
             return
         self.add_tab._clear_all_fields()
         self.edit_tab.search_components()
         self.remove_tab.search_components()
-        self.statusBar().showMessage("Active library: " + str(library.root))
+        self.statusBar().showMessage(tr('Active library: ') + str(library.root))
 
     def _on_tab_changed(self, idx):
         if self.settings.active_library is None: return

@@ -1,4 +1,5 @@
 """Application preferences and registered library folders."""
+from apium_lib.localization import LANGUAGES, tr
 from pathlib import Path
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QColor, QPainter
@@ -15,8 +16,8 @@ class ThemeSwitch(QAbstractButton):
         super().__init__(parent)
         self.setCheckable(True)
         self.setChecked(checked)
-        self.setAccessibleName("Dark mode")
-        self.setToolTip("Switch between dark mode and light mode")
+        self.setAccessibleName(tr('Dark mode'))
+        self.setToolTip(tr('Switch between dark mode and light mode'))
         self.setFixedSize(48, 26)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -44,15 +45,17 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.result_settings = None
-        self.setWindowTitle("Settings")
+        self.setWindowTitle(tr('Settings'))
         self.resize(1100, 500)
         self.setMinimumSize(1100, 500)
         layout = QVBoxLayout(self)
-        preferences = QGroupBox("Preferences")
+        preferences = QGroupBox(tr('Preferences'))
         form = QFormLayout(preferences)
         self.language = QComboBox()
-        self.language.addItem("English")
-        form.addRow("Language:", self.language)
+        for language, (_, label) in LANGUAGES.items():
+            self.language.addItem(label, language)
+        self.language.setCurrentIndex(self.language.findData(settings.language))
+        form.addRow(tr('Language:'), self.language)
         theme_row = QHBoxLayout()
         self.theme_switch = ThemeSwitch(settings.dark_mode)
         theme_row.addWidget(self.theme_switch)
@@ -61,22 +64,22 @@ class SettingsDialog(QDialog):
         theme_row.addStretch()
         self.theme_switch.toggled.connect(self._update_theme_label)
         self._update_theme_label(settings.dark_mode)
-        form.addRow("Theme:", theme_row)
+        form.addRow(tr('Theme:'), theme_row)
         layout.addWidget(preferences)
-        label = QLabel("Register library folders here, then select the active library in the main window.\nConfigure the KiCad path variable in KiCad to point to the library folder.")
+        label = QLabel(tr('Register library folders here, then select the active library in the main window.\nConfigure the KiCad path variable in KiCad to point to the library folder.'))
         label.setWordWrap(True)
         layout.addWidget(label)
         self.table = QTableWidget(0, len(self.COLUMNS))
-        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        self.table.setHorizontalHeaderLabels([tr(column) for column in self.COLUMNS])
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.table, 1)
         for library in settings.libraries:
             self.add_library(library)
         actions = QHBoxLayout()
-        add = QPushButton("Add Library Folder...")
+        add = QPushButton(tr('Add Library Folder...'))
         add.clicked.connect(self.browse_library)
-        remove = QPushButton("Remove Selected")
+        remove = QPushButton(tr('Remove Selected'))
         remove.clicked.connect(self.remove_selected)
         actions.addWidget(add)
         actions.addWidget(remove)
@@ -88,7 +91,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
 
     def _update_theme_label(self, checked):
-        self.theme_label.setText("Dark mode" if checked else "Light mode")
+        self.theme_label.setText(tr('Dark mode') if checked else tr('Light mode'))
 
     def add_library(self, library):
         row = self.table.rowCount()
@@ -100,12 +103,12 @@ class SettingsDialog(QDialog):
             self.table.setItem(row, column, item)
 
     def browse_library(self):
-        folder = QFileDialog.getExistingDirectory(self, "Select Library Folder")
+        folder = QFileDialog.getExistingDirectory(self, tr('Select Library Folder'))
         if folder:
             try:
                 self.add_library(config.LibraryPaths.discover(folder))
             except ValueError as error:
-                QMessageBox.warning(self, "Invalid Library Folder", str(error))
+                QMessageBox.warning(self, tr('Invalid Library Folder'), str(error))
 
     def remove_selected(self):
         for row in sorted({index.row() for index in self.table.selectedIndexes()}, reverse=True):
@@ -116,7 +119,7 @@ class SettingsDialog(QDialog):
         for row in range(self.table.rowCount()):
             values = [self.table.item(row, col).text().strip() for col in range(self.table.columnCount())]
             libraries.append(config.LibraryPaths(values[0], *(Path(value).expanduser().resolve() for value in values[1:5]), values[5]))
-        settings = config.AppSettings(self.language.currentText(), self.theme_switch.isChecked(), libraries, self.settings.active_root)
+        settings = config.AppSettings(self.language.currentData(), self.theme_switch.isChecked(), libraries, self.settings.active_root)
         settings.validate()
         return settings
 
@@ -124,6 +127,6 @@ class SettingsDialog(QDialog):
         try:
             self.result_settings = self.read_settings()
         except (ValueError, OSError) as error:
-            QMessageBox.warning(self, "Invalid Settings", str(error))
+            QMessageBox.warning(self, tr('Invalid Settings'), str(error))
             return
         super().accept()

@@ -1,3 +1,4 @@
+from apium_lib.localization import tr
 
 import logging
 import re
@@ -109,7 +110,7 @@ def process_part(
                      # If we use references for everything, we might survive target geometry fail?
                      logging.warning(f"Failed to download {part}. Hopefully we don't need its geometry.")
                 elif part != lcsc_number:
-                     return False, f"Failed to download reference part {part}"
+                     return False, tr('Failed to download reference part {p0}', p0=part)
 
         # Define source directories based on inputs
         # If ref is None, we use the target (lcsc_number)
@@ -148,7 +149,7 @@ def process_part(
             symbol_file = sym_source_dir / "temp_symbol.kicad_sym"
         
         if not symbol_file.exists():
-             return False, f"Symbol file not found in {sym_source_dir}"
+             return False, tr('Symbol file not found in {p0}', p0=sym_source_dir)
 
         if value_override:
              component_value = value_override
@@ -204,7 +205,7 @@ def process_part(
             logging.info(f"    -> {symbol_ref}")
         else:
             logging.info(f"    → Failed")
-            return False, "Failed to merge symbol into library"
+            return False, tr('Failed to merge symbol into library')
 
         # Step 5: Copy 3D model
         logging.info(f"  Copying 3D model...")
@@ -269,13 +270,13 @@ def update_part_geometry_from_file(
     """Replace one target geometry from a local file."""
     source_file = Path(source_file)
     if not source_file.is_file():
-        return False, f"Local source file not found: {source_file}"
+        return False, tr('Local source file not found: {p0}', p0=source_file)
 
     props = current_properties or {}
     try:
         if update_type == "symbol":
             if source_file.suffix.lower() != ".kicad_sym":
-                return False, "Select a .kicad_sym file for a symbol update."
+                return False, tr('Select a .kicad_sym file for a symbol update.')
 
             target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
             from .library_ops import remove_symbol_from_library
@@ -296,23 +297,23 @@ def update_part_geometry_from_file(
                 lcsc=target_lcsc,
                 jlc_status=props.get("JLC-Avbl", ""),
             ):
-                return False, "Failed to merge local symbol into the library"
+                return False, tr('Failed to merge local symbol into the library')
 
             if props and not update_symbol_properties(target_symbol_lib, target_id, props):
-                return False, "Symbol copied, but failed to restore its properties"
-            return True, f"Symbol updated from local file {source_file.name}"
+                return False, tr('Symbol copied, but failed to restore its properties')
+            return True, tr('Symbol updated from local file {p0}', p0=source_file.name)
 
         if update_type == "footprint":
             if source_file.suffix.lower() != ".kicad_mod":
-                return False, "Select a .kicad_mod file for a footprint update."
+                return False, tr('Select a .kicad_mod file for a footprint update.')
 
             if not copy_manual_footprint(source_file, config.get_library().footprints.parent, target_id):
-                return False, "Failed to copy local footprint into the library"
-            return True, f"Footprint updated from local file {source_file.name}"
+                return False, tr('Failed to copy local footprint into the library')
+            return True, tr('Footprint updated from local file {p0}', p0=source_file.name)
 
         if update_type == "model":
             if source_file.suffix.lower() not in {".step", ".stp", ".wrl"}:
-                return False, "Select a .step, .stp, or .wrl file for a 3D model update."
+                return False, tr('Select a .step, .stp, or .wrl file for a 3D model update.')
 
             # STEP and STP are equivalent formats; use .step so the standard
             # footprint model reference remains predictable.
@@ -327,9 +328,9 @@ def update_part_geometry_from_file(
                     old_model.unlink()
 
             _replace_local_model_reference(target_id, model_extension)
-            return True, f"3D Model updated from local file {source_file.name}"
+            return True, tr('3D Model updated from local file {p0}', p0=source_file.name)
 
-        return False, "Unknown update type"
+        return False, tr('Unknown update type')
     except OSError as error:
         logging.error("Could not copy local %s: %s", update_type, error)
         return False, str(error)
@@ -363,7 +364,7 @@ def update_part_geometry(
         ref_dir.mkdir(parents=True, exist_ok=True)
         
         if not import_component(ref_lcsc, ref_dir):
-            return False, f"Failed to download reference part {ref_lcsc}"
+            return False, tr('Failed to download reference part {p0}', p0=ref_lcsc)
             
         # 2. Perform Update based on type
         if update_type == "symbol":
@@ -374,7 +375,7 @@ def update_part_geometry(
                 symbol_file = ref_dir / "temp_symbol.kicad_sym"
             
             if not symbol_file.exists():
-                 return False, "Reference symbol file not found"
+                 return False, tr('Reference symbol file not found')
             
             target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
             
@@ -408,9 +409,9 @@ def update_part_geometry(
                 reference=ref,
                 lcsc=target_lcsc # CRITICAL: Ensure we write the TARGET LCSC
             ):
-                 return True, f"Symbol updated from {ref_lcsc}"
+                 return True, tr('Symbol updated from {p0}', p0=ref_lcsc)
             else:
-                 return False, "Failed to merge symbol"
+                 return False, tr('Failed to merge symbol')
 
         elif update_type == "footprint":
             logging.info("  Updating Footprint...")
@@ -419,14 +420,14 @@ def update_part_geometry(
             if not fp_source.exists(): fp_source = ref_dir / "temp_footprint.pretty"
             
             if not fp_source.exists():
-                return False, "Reference footprint source not found"
+                return False, tr('Reference footprint source not found')
             
             fp_ref = copy_footprint(fp_source, config.get_library().footprints.parent, target_id, patch_pads=True)
             
             if fp_ref:
-                return True, f"Footprint updated from {ref_lcsc}"
+                return True, tr('Footprint updated from {p0}', p0=ref_lcsc)
             else:
-                return False, "Failed to copy footprint"
+                return False, tr('Failed to copy footprint')
 
         elif update_type == "model":
             logging.info("  Updating 3D Model...")
@@ -447,11 +448,11 @@ def update_part_geometry(
                     old_f.unlink()
             
             if copy_3d_model(model_source, config.get_library().models, target_id):
-                 return True, f"3D Model updated from {ref_lcsc}"
+                 return True, tr('3D Model updated from {p0}', p0=ref_lcsc)
             else:
-                 return False, "Failed to copy 3D model"
+                 return False, tr('Failed to copy 3D model')
         
-        return False, "Unknown update type"
+        return False, tr('Unknown update type')
 
     except Exception as e:
         logging.error(f"  ✗ Update failed: {e}")

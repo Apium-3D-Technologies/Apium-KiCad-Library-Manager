@@ -1,3 +1,4 @@
+from apium_lib.localization import display_name, display_property_value, tr
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDialogButtonBox, QSpacerItem, QSizePolicy,
@@ -12,24 +13,21 @@ class ConfirmRemoveDialog(QDialog):
     
     def __init__(self, symbol: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Confirm Remove")
+        self.setWindowTitle(tr('Confirm Remove'))
         self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
         
         info = QLabel(
-            f"<b>Really delete?</b><br><br>"
-            f"<b>Name:</b> {symbol['name']}<br>"
-            f"<b>MPN:</b> {symbol.get('mpn', '')}<br>"
-            f"<b>LCSC:</b> {symbol.get('lcsc', '')}<br>"
+            tr('<b>Really delete?</b><br><br><b>Name:</b> {p0}<br><b>MPN:</b> {p1}<br><b>LCSC:</b> {p2}<br>', p0=symbol['name'], p1=symbol.get('mpn', ''), p2=symbol.get('lcsc', ''))
         )
         layout.addWidget(info)
         
         # Properties
-        prop_label = QLabel("<b>Properties:</b>")
+        prop_label = QLabel(tr('<b>Properties:</b>'))
         layout.addWidget(prop_label)
         
         for k, v in symbol["properties"].items():
-            layout.addWidget(QLabel(f"{k}: {v}"))
+            layout.addWidget(QLabel(f'{display_name(k)}: {display_property_value(k, v)}'))
             
         layout.addItem(QSpacerItem(20, 20, QSizePolicy.Minimum, QSizePolicy.Expanding))
         
@@ -44,42 +42,42 @@ class ReferenceSelectionDialog(QDialog):
     
     def __init__(self, current_refs: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Select Geometry Sources")
+        self.setWindowTitle(tr('Select Geometry Sources'))
         self.setMinimumWidth(400)
         layout = QGridLayout(self)
         
-        layout.addWidget(QLabel("Specify LCSC numbers to use as geometry sources."), 0, 0, 1, 2)
-        layout.addWidget(QLabel("Leave empty to use the Target component."), 1, 0, 1, 2)
+        layout.addWidget(QLabel(tr('Specify LCSC numbers to use as geometry sources.')), 0, 0, 1, 2)
+        layout.addWidget(QLabel(tr('Leave empty to use the Target component.')), 1, 0, 1, 2)
 
         # Common source for parts without their own EasyEDA geometry.
-        layout.addWidget(QLabel("Use for all geometry:"), 2, 0)
+        layout.addWidget(QLabel(tr('Use for all geometry:')), 2, 0)
         common_refs = {
             ref for ref in current_refs.values() if ref
         }
         common_ref = common_refs.pop() if len(common_refs) == 1 else ""
         self.edit_all = QLineEdit(common_ref)
-        self.edit_all.setPlaceholderText("e.g. C12345")
+        self.edit_all.setPlaceholderText(tr('e.g. C12345'))
         self.edit_all.setToolTip(
-            "Use this LCSC part for Symbol, Footprint, and 3D Model"
+            tr('Use this LCSC part for Symbol, Footprint, and 3D Model')
         )
         layout.addWidget(self.edit_all, 2, 1)
         
         # Symbol
-        layout.addWidget(QLabel("Symbol Source:"), 3, 0)
+        layout.addWidget(QLabel(tr('Symbol Source:')), 3, 0)
         self.edit_symbol = QLineEdit(current_refs.get("symbol") or "")
-        self.edit_symbol.setPlaceholderText("Default: Target")
+        self.edit_symbol.setPlaceholderText(tr('Default: Target'))
         layout.addWidget(self.edit_symbol, 3, 1)
         
         # Footprint
-        layout.addWidget(QLabel("Footprint Source:"), 4, 0)
+        layout.addWidget(QLabel(tr('Footprint Source:')), 4, 0)
         self.edit_footprint = QLineEdit(current_refs.get("footprint") or "")
-        self.edit_footprint.setPlaceholderText("Default: Target")
+        self.edit_footprint.setPlaceholderText(tr('Default: Target'))
         layout.addWidget(self.edit_footprint, 4, 1)
         
         # 3D Model
-        layout.addWidget(QLabel("3D Model Source:"), 5, 0)
+        layout.addWidget(QLabel(tr('3D Model Source:')), 5, 0)
         self.edit_model = QLineEdit(current_refs.get("model") or "")
-        self.edit_model.setPlaceholderText("Default: Target")
+        self.edit_model.setPlaceholderText(tr('Default: Target'))
         layout.addWidget(self.edit_model, 5, 1)
         
         # Buttons
@@ -115,7 +113,7 @@ class UnitKeypadDialog(QDialog):
     
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Select Unit")
+        self.setWindowTitle(tr('Select Unit'))
         self._create_layout()
         
     def _create_layout(self):
@@ -143,16 +141,16 @@ class UnitKeypadDialog(QDialog):
             layout.addWidget(group)
 
         # Resistance (Ascending)
-        add_section("Resistance", ["mΩ", "Ω", "kΩ", "MΩ"])
+        add_section(tr('Resistance'), ['mΩ', "Ω", 'kΩ', 'MΩ'])
         
         # Capacitance (Ascending)
-        add_section("Capacitance", ["pF", "nF", "µF", "mF", "F"])
+        add_section(tr('Capacitance'), ['pF', 'nF', 'µF', 'mF', 'F'])
         
         # Inductance (Ascending)
-        add_section("Inductance", ["nH", "µH", "mH", "H"])
+        add_section(tr('Inductance'), ['nH', 'µH', 'mH', 'H'])
         
         # Close / Cancel
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton(tr('Cancel'))
         cancel_btn.clicked.connect(self.reject)
         layout.addWidget(cancel_btn)
         
@@ -169,7 +167,7 @@ class GeometryReferenceDialog(QDialog):
     
     def __init__(self, update_type: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Select Reference for {update_type.title()}")
+        self.setWindowTitle(tr('Select Reference for {p0}', p0=display_name(update_type)))
         self.resize(520, 500) # Give enough initial height to avoid geometry warnings
         self.setMinimumSize(520, 500)
         self.update_type = update_type # symbol, footprint, model
@@ -183,53 +181,53 @@ class GeometryReferenceDialog(QDialog):
         layout = QVBoxLayout(self)
         
         # Instructions
-        layout.addWidget(QLabel(f"Search for a part to use as the <b>{self.update_type}</b> source."))
+        layout.addWidget(QLabel(tr('Search for a part to use as the <b>{p0}</b> source.', p0=display_name(self.update_type))))
         
         # Search Inputs Group
-        search_group = QGroupBox("Search Reference Part")
+        search_group = QGroupBox(tr('Search Reference Part'))
         grid = QGridLayout(search_group)
         
         # LCSC
-        grid.addWidget(QLabel("LCSC Number:"), 0, 0)
+        grid.addWidget(QLabel(tr('LCSC Number:')), 0, 0)
         self.edit_lcsc = QLineEdit()
         self.edit_lcsc.setPlaceholderText("Cxxxxx")
         grid.addWidget(self.edit_lcsc, 0, 1)
         
         # MPN
-        grid.addWidget(QLabel("MPN / Keyword:"), 1, 0)
+        grid.addWidget(QLabel(tr('MPN / Keyword:')), 1, 0)
         self.edit_mpn = QLineEdit()
-        self.edit_mpn.setPlaceholderText("e.g. TXS0104EDR")
+        self.edit_mpn.setPlaceholderText(tr('e.g. TXS0104EDR'))
         grid.addWidget(self.edit_mpn, 1, 1)
 
         # Link
-        grid.addWidget(QLabel("JLC Parts Link:"), 2, 0)
+        grid.addWidget(QLabel(tr('JLC Parts Link:')), 2, 0)
         self.edit_link = QLineEdit()
         self.edit_link.setPlaceholderText("https://jlcpcb.com/partdetail/...")
         grid.addWidget(self.edit_link, 2, 1)
         
         # Search Button (Spans columns)
-        self.btn_search = QPushButton("Search")
+        self.btn_search = QPushButton(tr('Search'))
         self.btn_search.clicked.connect(self._on_search)
         grid.addWidget(self.btn_search, 3, 0, 1, 2)
         
         layout.addWidget(search_group)
 
         # Local source alternative
-        local_group = QGroupBox("Or Use a Local File")
+        local_group = QGroupBox(tr('Or Use a Local File'))
         local_layout = QHBoxLayout(local_group)
         self.edit_local_file = QLineEdit()
         self.edit_local_file.setReadOnly(True)
         self.edit_local_file.setPlaceholderText(self._local_file_placeholder())
-        self.btn_browse_local = QPushButton("Browse...")
+        self.btn_browse_local = QPushButton(tr('Browse...'))
         self.btn_browse_local.clicked.connect(self._browse_local_file)
         local_layout.addWidget(self.edit_local_file)
         local_layout.addWidget(self.btn_browse_local)
         layout.addWidget(local_group)
         
         # Results / Info Area
-        self.info_group = QGroupBox("Found Part Details")
+        self.info_group = QGroupBox(tr('Found Part Details'))
         info_layout = QVBoxLayout(self.info_group)
-        self.lbl_info = QLabel("No part selected.")
+        self.lbl_info = QLabel(tr('No part selected.'))
         self.lbl_info.setWordWrap(True)
         info_layout.addWidget(self.lbl_info)
         layout.addWidget(self.info_group)
@@ -275,24 +273,24 @@ class GeometryReferenceDialog(QDialog):
 
     def _local_file_placeholder(self):
         placeholders = {
-            "symbol": "Select a .kicad_sym file...",
-            "footprint": "Select a .kicad_mod file...",
-            "model": "Select a .step, .stp, or .wrl file...",
+            "symbol": tr('Select a .kicad_sym file...'),
+            "footprint": tr('Select a .kicad_mod file...'),
+            "model": tr('Select a .step, .stp, or .wrl file...'),
         }
         return placeholders[self.update_type]
 
     def _local_file_filter(self):
         filters = {
-            "symbol": "KiCad Symbol (*.kicad_sym)",
-            "footprint": "KiCad Footprint (*.kicad_mod)",
-            "model": "3D Model (*.step *.stp *.wrl *.STEP *.STP *.WRL)",
+            "symbol": tr('KiCad Symbol (*.kicad_sym)'),
+            "footprint": tr('KiCad Footprint (*.kicad_mod)'),
+            "model": tr('3D Model (*.step *.stp *.wrl *.STEP *.STP *.WRL)'),
         }
         return filters[self.update_type]
 
     def _browse_local_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            f"Select {self.update_type.title()} Source",
+            tr('Select {p0} Source', p0=display_name(self.update_type)),
             "",
             self._local_file_filter(),
         )
@@ -302,11 +300,11 @@ class GeometryReferenceDialog(QDialog):
         self.local_file = file_path
         self.resolved_lcsc = None
         self.edit_local_file.setText(file_path)
-        self.lbl_info.setText(f"<b>Local file:</b> {file_path}")
+        self.lbl_info.setText(tr('<b>Local file:</b> {p0}', p0=file_path))
         self.lbl_info.setTextFormat(Qt.RichText)
         self.info_group.setEnabled(True)
         self.lbl_status.setText(
-            "<span style='color:green'>Local source selected.</span>"
+            tr("<span style='color:green'>Local source selected.</span>")
         )
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
         self.buttons.button(QDialogButtonBox.Ok).setFocus()
@@ -326,7 +324,7 @@ class GeometryReferenceDialog(QDialog):
     def _on_search(self):
         raw_input = self._get_search_input()
         if not raw_input:
-            self.lbl_status.setText("<span style='color:red'>Please enter a search term.</span>")
+            self.lbl_status.setText(tr("<span style='color:red'>Please enter a search term.</span>"))
             return
             
         # Determine LCSC for worker (if already C-number or URL)
@@ -335,12 +333,12 @@ class GeometryReferenceDialog(QDialog):
              extracted = extract_lcsc_number(raw_input)
              if extracted: query = extracted
         
-        self.lbl_status.setText("Searching...")
+        self.lbl_status.setText(tr('Searching...'))
         self.local_file = None
         self.edit_local_file.clear()
         self.progress.show()
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
-        self.lbl_info.setText("Searching...")
+        self.lbl_info.setText(tr('Searching...'))
         self.info_group.setEnabled(False)
         self.btn_search.setEnabled(False)
         
@@ -354,8 +352,8 @@ class GeometryReferenceDialog(QDialog):
         self.btn_search.setEnabled(True)
         
         if not lcsc or not part_info or not part_info.get("mpn"):
-             self.lbl_status.setText("<span style='color:red'>Part not found.</span>")
-             self.lbl_info.setText("No part found.")
+             self.lbl_status.setText(tr("<span style='color:red'>Part not found.</span>"))
+             self.lbl_info.setText(tr('No part found.'))
              return
 
         self.resolved_lcsc = lcsc
@@ -364,24 +362,21 @@ class GeometryReferenceDialog(QDialog):
         
         # Display Info
         info_text = (
-            f"<b>LCSC:</b> {lcsc}<br>"
-            f"<b>MPN:</b> {part_info.get('mpn')}<br>"
-            f"<b>Mfr:</b> {part_info.get('manufacturer')}<br>"
-            f"<b>Desc:</b> {part_info.get('description')}<br>"
+            tr('<b>LCSC:</b> {p0}<br><b>MPN:</b> {p1}<br><b>Mfr:</b> {p2}<br><b>Desc:</b> {p3}<br>', p0=lcsc, p1=part_info.get('mpn'), p2=part_info.get('manufacturer'), p3=part_info.get('description'))
         )
         
         self.lbl_info.setText(info_text)
         self.lbl_info.setTextFormat(Qt.RichText)
         
-        self.lbl_status.setText("<span style='color:green'>Part found. Verify details above.</span>")
+        self.lbl_status.setText(tr("<span style='color:green'>Part found. Verify details above.</span>"))
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
         self.buttons.button(QDialogButtonBox.Ok).setFocus()
 
     def _on_search_error(self, err_msg):
         self.progress.hide()
         self.btn_search.setEnabled(True)
-        self.lbl_status.setText(f"<span style='color:red'>Error: {err_msg}</span>")
-        self.lbl_info.setText("Search failed.")
+        self.lbl_status.setText(tr("<span style='color:red'>Error: {p0}</span>", p0=err_msg))
+        self.lbl_info.setText(tr('Search failed.'))
 
     def get_lcsc(self):
         return self.resolved_lcsc
@@ -396,7 +391,7 @@ class ManualImportDialog(QDialog):
     """
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Manual Part Import")
+        self.setWindowTitle(tr('Manual Part Import'))
         self.resize(500, 500)
         self.setMinimumSize(500, 500)
         self._create_layout()
@@ -405,40 +400,40 @@ class ManualImportDialog(QDialog):
         layout = QVBoxLayout(self)
         
         # Files Group
-        files_group = QGroupBox("Files")
+        files_group = QGroupBox(tr('Files'))
         self.files_layout = QGridLayout(files_group)
         
         self.edit_sym = QLineEdit()
-        self.edit_sym.setPlaceholderText("Select .kicad_sym file...")
-        self.btn_sym = QPushButton("browse")
-        self.btn_sym.clicked.connect(lambda: self._browse_file(self.edit_sym, "KiCad Symbol (*.kicad_sym)"))
+        self.edit_sym.setPlaceholderText(tr('Select .kicad_sym file...'))
+        self.btn_sym = QPushButton(tr('browse'))
+        self.btn_sym.clicked.connect(lambda: self._browse_file(self.edit_sym, tr('KiCad Symbol (*.kicad_sym)')))
         
         self.edit_fp = QLineEdit()
-        self.edit_fp.setPlaceholderText("Select .kicad_mod file...")
-        self.btn_fp = QPushButton("browse")
-        self.btn_fp.clicked.connect(lambda: self._browse_file(self.edit_fp, "KiCad Footprint (*.kicad_mod)"))
+        self.edit_fp.setPlaceholderText(tr('Select .kicad_mod file...'))
+        self.btn_fp = QPushButton(tr('browse'))
+        self.btn_fp.clicked.connect(lambda: self._browse_file(self.edit_fp, tr('KiCad Footprint (*.kicad_mod)')))
         
         self.edit_model = QLineEdit()
-        self.edit_model.setPlaceholderText("Select .step file...")
-        self.btn_model = QPushButton("browse")
-        self.btn_model.clicked.connect(lambda: self._browse_file(self.edit_model, "3D Model (*.step *.stp)"))
+        self.edit_model.setPlaceholderText(tr('Select .step file...'))
+        self.btn_model = QPushButton(tr('browse'))
+        self.btn_model.clicked.connect(lambda: self._browse_file(self.edit_model, tr('3D Model (*.step *.stp)')))
         
-        self.files_layout.addWidget(QLabel("Symbol:"), 0, 0)
+        self.files_layout.addWidget(QLabel(tr('Symbol:')), 0, 0)
         self.files_layout.addWidget(self.edit_sym, 0, 1)
         self.files_layout.addWidget(self.btn_sym, 0, 2)
         
-        self.files_layout.addWidget(QLabel("Footprint:"), 1, 0)
+        self.files_layout.addWidget(QLabel(tr('Footprint:')), 1, 0)
         self.files_layout.addWidget(self.edit_fp, 1, 1)
         self.files_layout.addWidget(self.btn_fp, 1, 2)
         
-        self.files_layout.addWidget(QLabel("3D Model:"), 2, 0)
+        self.files_layout.addWidget(QLabel(tr('3D Model:')), 2, 0)
         self.files_layout.addWidget(self.edit_model, 2, 1)
         self.files_layout.addWidget(self.btn_model, 2, 2)
         
         layout.addWidget(files_group)
         
         # Metadata Group
-        meta_group = QGroupBox("Part Metadata")
+        meta_group = QGroupBox(tr('Part Metadata'))
         form_layout = QFormLayout(meta_group)
         
         self.edit_mpn = QLineEdit()
@@ -446,10 +441,10 @@ class ManualImportDialog(QDialog):
         self.edit_desc = QLineEdit()
         self.edit_ref = QLineEdit("U")
         
-        form_layout.addRow("MPN:", self.edit_mpn)
-        form_layout.addRow("Manufacturer:", self.edit_mfr)
-        form_layout.addRow("Description:", self.edit_desc)
-        form_layout.addRow("Reference:", self.edit_ref)
+        form_layout.addRow(tr('MPN:'), self.edit_mpn)
+        form_layout.addRow(tr('Manufacturer:'), self.edit_mfr)
+        form_layout.addRow(tr('Description:'), self.edit_desc)
+        form_layout.addRow(tr('Reference:'), self.edit_ref)
         
         layout.addWidget(meta_group)
         
@@ -467,7 +462,7 @@ class ManualImportDialog(QDialog):
         self.edit_mpn.textChanged.connect(self._validate)
         
     def _browse_file(self, line_edit, filter_str):
-        path, _ = QFileDialog.getOpenFileName(self, "Select File", "", filter_str)
+        path, _ = QFileDialog.getOpenFileName(self, tr('Select File'), "", filter_str)
         if path:
             line_edit.setText(path)
             

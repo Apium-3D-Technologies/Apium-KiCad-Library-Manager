@@ -1,3 +1,4 @@
+from apium_lib.localization import tr
 """Native EasyEDA Standard to KiCad converter; no converter package is required.
 
 The field layout and workflow were studied in the original converter. Conversion,
@@ -46,22 +47,22 @@ class EasyEDAClient:
                 if error.code not in (429, 500, 502, 503, 504) or attempt == 2: raise
             except (urllib.error.URLError, TimeoutError):
                 if attempt == 2: raise
-        raise RuntimeError("Download failed")
+        raise RuntimeError(tr('Download failed'))
 
     def json(self, suffix):
         data = json.loads(self.fetch(API + suffix))
         if not isinstance(data, dict) or not data.get("success") or "result" not in data:
-            raise ValueError("EasyEDA did not return a component")
+            raise ValueError(tr('EasyEDA did not return a component'))
         return data["result"]
 
     def component(self, uuid):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(uuid)): raise ValueError("Invalid component identifier")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(uuid)): raise ValueError(tr('Invalid component identifier'))
         result = self.json("/components/" + uuid)
-        if not isinstance(result, dict): raise ValueError("Invalid component data")
+        if not isinstance(result, dict): raise ValueError(tr('Invalid component data'))
         drawing = result.get("dataStr")
         if isinstance(drawing, str): drawing = json.loads(drawing)
         if not isinstance(drawing, dict) or not isinstance(drawing.get("shape"), list):
-            raise ValueError("Missing EasyEDA Standard drawing")
+            raise ValueError(tr('Missing EasyEDA Standard drawing'))
         return result, drawing
 
 
@@ -98,20 +99,20 @@ class FootprintWriter:
     def pad(self, d):
         shape, x, y, w, h, layer, _, pin, hole, polygon, rotation, _, slot = d[:13]
         w, h, rotation = mm(w), mm(h), float(rotation or 0)
-        if w <= 0 or h <= 0: raise ValueError("Pad dimensions must be positive")
+        if w <= 0 or h <= 0: raise ValueError(tr('Pad dimensions must be positive'))
         at = self.position(x, y)
         drill = 2*mm(hole or 0)
         plated = len(d) <= 14 or d[14] != "N"
         kind = ("thru_hole" if plated else "np_thru_hole") if layer == "11" else "smd"
         layers = ('"*.Cu" "*.Mask"' if layer == "11" else ('"B.Cu" "B.Paste" "B.Mask"' if layer == "2" else '"F.Cu" "F.Paste" "F.Mask"'))
-        if layer not in {"1", "2", "11"}: raise ValueError(f"Unsupported electrical pad layer {layer}")
+        if layer not in {"1", "2", "11"}: raise ValueError(tr('Unsupported electrical pad layer {p0}', p0=layer))
         self.through_hole |= layer == "11"
         self.pad_count += 1
         shape = {"RECT": "rect", "OVAL": "oval", "ELLIPSE": "circle" if abs(w-h) < 1e-6 else "oval", "POLYGON": "custom"}.get(shape)
-        if shape is None: raise ValueError("Unsupported pad shape")
+        if shape is None: raise ValueError(tr('Unsupported pad shape'))
         extras = ""
         if layer == "11":
-            if drill <= 0: raise ValueError("Through-hole pads need a drill")
+            if drill <= 0: raise ValueError(tr('Through-hole pads need a drill'))
             slot_size = mm(slot or 0)
             if slot_size > drill:
                 sizes = (drill, slot_size) if h > w else (slot_size, drill)
@@ -119,7 +120,7 @@ class FootprintWriter:
             else: extras += f' (drill {number(drill)})'
         if shape == "custom":
             coords = list(map(float, polygon.split()))
-            if len(coords) < 6 or len(coords) % 2: raise ValueError("Invalid polygon pad")
+            if len(coords) < 6 or len(coords) % 2: raise ValueError(tr('Invalid polygon pad'))
             # Primitive points are relative to the rotated pad's own coordinates.
             theta = math.radians(rotation)
             nodes = []
@@ -166,10 +167,10 @@ class FootprintWriter:
                 elif kind == "SVGNODE":
                     self.models.append(json.loads("~".join(d))["attrs"])
                 else:
-                    raise ValueError(f"Unsupported footprint element: {kind}")
+                    raise ValueError(tr('Unsupported footprint element: {p0}', p0=kind))
             except (IndexError, TypeError, ValueError, KeyError) as error:
-                raise ValueError(f"Invalid {kind} footprint element: {error}") from error
-        if not self.pad_count: raise ValueError("Footprint contains no electrical pads")
+                raise ValueError(tr('Invalid {p0} footprint element: {p1}', p0=kind, p1=error)) from error
+        if not self.pad_count: raise ValueError(tr('Footprint contains no electrical pads'))
         xs,ys=zip(*self.bounds)
         self.elements.insert(0,f'(fp_text reference "REF**" (at 0 {number(min(ys)-2)}) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))')
         self.elements.insert(1,f'(fp_text value {quoted(self.name)} (at 0 {number(max(ys)+2)}) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))')
@@ -236,13 +237,13 @@ class SymbolWriter:
                     elements.append(f'(text {quoted(d[11])} (at {xy(d[1],d[2])} {number(float(d[3] or 0)*10)}) (effects (font (size {number(size)} {number(size)}))))')
                 elif kind in {"N","J"}:
                     logging.debug("Skip non-geometric symbol metadata %s",kind)
-                else: raise ValueError(f"Unsupported symbol element: {kind}")
+                else: raise ValueError(tr('Unsupported symbol element: {p0}', p0=kind))
             except (ValueError,IndexError,KeyError,TypeError) as error:
-                raise ValueError(f"Invalid {kind} symbol element: {error}") from error
+                raise ValueError(tr('Invalid {p0} symbol element: {p1}', p0=kind, p1=error)) from error
         self.units.append(f'(symbol {quoted(self.name+"_"+str(unit)+"_1")}\n      '+"\n      ".join(elements)+"\n    )")
 
     def content(self):
-        if not self.pin_count: raise ValueError("Symbol contains no pins")
+        if not self.pin_count: raise ValueError(tr('Symbol contains no pins'))
         props={"Reference":self.reference,"Value":self.name,"Footprint":self.footprint,"Datasheet":self.datasheet,"LCSC":self.lcsc}
         props.update({key:value for key,value in self.attributes.items() if key in {"Resistance","Capacitance","Inductance","Frequency"}})
         properties=[]
@@ -256,9 +257,9 @@ def download_component(lcsc_number, output_dir, client=None):
     """Download and convert mandatory geometry; STEP models are optional."""
     client=client or EasyEDAClient()
     output=Path(output_dir)
-    if not re.fullmatch(r"C\d+",lcsc_number,re.I): raise ValueError("Invalid LCSC number")
+    if not re.fullmatch(r"C\d+",lcsc_number,re.I): raise ValueError(tr('Invalid LCSC number'))
     references=client.json("/products/"+lcsc_number.upper()+"/svgs")
-    if not isinstance(references,list) or len(references)<2: raise ValueError("Component needs both symbol and footprint data")
+    if not isinstance(references,list) or len(references)<2: raise ValueError(tr('Component needs both symbol and footprint data'))
     footprint_result,footprint_drawing=client.component(references[-1]["component_uuid"])
     fp=FootprintWriter(footprint_result,footprint_drawing).convert()
     head=footprint_drawing.get("head",{})
@@ -279,10 +280,10 @@ def download_component(lcsc_number, output_dir, client=None):
     symbol_dir.mkdir(parents=True,exist_ok=True)
     for index,attrs in enumerate(fp.models):
         uuid=str(attrs.get("uuid",""))
-        if not re.fullmatch(r"[A-Za-z0-9_-]+",uuid): raise ValueError("Invalid STEP model identifier")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+",uuid): raise ValueError(tr('Invalid STEP model identifier'))
         try:
             model=client.fetch(STEP_BUCKET+"/"+uuid)
-            if b"ISO-10303-21" not in model[:1024]: raise ValueError("Response is not a STEP model")
+            if b"ISO-10303-21" not in model[:1024]: raise ValueError(tr('Response is not a STEP model'))
             folder=fp_dir/"packages3d"
             folder.mkdir(exist_ok=True)
             model_name = fp.name + ("_"+str(index+1) if index else "") + ".step"

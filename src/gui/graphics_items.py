@@ -1,3 +1,4 @@
+from apium_lib.localization import tr
 
 import math
 from typing import Optional
@@ -98,7 +99,7 @@ class SymbolPinItem(QGraphicsLineItem):
         self.pin = pin
         self.edit_number = None
         self.setAcceptedMouseButtons(Qt.LeftButton)
-        self.setToolTip("Double-click to edit the pin number")
+        self.setToolTip(tr('Double-click to edit the pin number'))
         
         # Calculate line end based on rotation/length
         rad = math.radians(pin.rotation)

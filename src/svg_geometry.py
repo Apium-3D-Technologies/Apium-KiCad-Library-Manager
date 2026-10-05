@@ -1,4 +1,5 @@
 """Small SVG path reader for EasyEDA drawings; curves are flattened to polylines."""
+from apium_lib.localization import tr
 import math
 import re
 
@@ -37,16 +38,16 @@ def svg_paths(path):
         if tokens[i].isalpha():
             command = tokens[i]
             i += 1
-        if not command: raise ValueError("SVG path requires a command")
+        if not command: raise ValueError(tr('SVG path requires a command'))
         kind, relative = command.upper(), command.islower()
         if kind == "Z":
             if points and points[-1] != start: points.append(start)
             current, control, previous, command = start, None, kind, None
             continue
-        if kind not in counts: raise ValueError(f"Unsupported SVG command: {command}")
+        if kind not in counts: raise ValueError(tr('Unsupported SVG command: {p0}', p0=command))
         count = counts[kind]
         values = list(map(float, tokens[i:i+count]))
-        if len(values) != count: raise ValueError("Incomplete SVG coordinates")
+        if len(values) != count: raise ValueError(tr('Incomplete SVG coordinates'))
         i += count
         def pt(x, y): return (x+current[0], y+current[1]) if relative else (x, y)
         old = current

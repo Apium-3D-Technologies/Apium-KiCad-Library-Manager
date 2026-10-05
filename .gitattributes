@@ -4,3 +4,5 @@
 *.ps1 text eol=crlf
 *.svg text eol=lf
 *.ico binary
+*.json text eol=lf
+*.qm binary
