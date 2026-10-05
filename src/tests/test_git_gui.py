@@ -1,0 +1,194 @@
+"""Git controls, protected drafts, conflict cards and multilingual dialogs."""
+from dataclasses import replace
+import os
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QFont, QFontDatabase
+from PyQt5.QtWidgets import QApplication, QLabel, QGraphicsScene
+from apium_lib import config
+from apium_lib.localization import install_language,tr
+from apium_lib.gui.main_window import ApiumLibraryManager
+from apium_lib.gui.settings_dialog import SettingsDialog
+from apium_lib.gui.git_dialogs import LibraryGitDialog,CloneDialog
+from apium_lib.gui.conflict_dialog import ConflictDialog, draw_geometry
+from apium_lib.semantic_merge import Conflict
+
+
+class GitGuiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app=QApplication.instance() or QApplication([])
+        if not QFontDatabase().families():
+            font=Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts/arial.ttf"
+            if font.exists():
+                QFontDatabase.addApplicationFont(str(font))
+                cls.app.setFont(QFont("Arial",10))
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+        self.env=patch.dict(os.environ,{"APIUM_MANAGER_STATE_ROOT":str(self.root/"state")})
+        self.env.start()
+        library_root=self.root/"library"
+        library_root.mkdir()
+        (library_root/"Test.pretty").mkdir()
+        (library_root/"Test.kicad_sym").write_text('(kicad_symbol_lib (symbol "R" (property "Value" "10k") (property "MPN" "ABC")))')
+        self.library=config.LibraryPaths.discover(library_root)
+        self.store=config.SettingsStore(self.root/"settings.json")
+        self.store.save(config.AppSettings(libraries=[self.library]))
+        self.old=config._selected
+        self.window=ApiumLibraryManager(self.store)
+        self.window.git_controller.timer.stop()
+
+    def tearDown(self):
+        self.window.edit_tab.list_widget.setCurrentItem(None)
+        self.window.close()
+        install_language(self.app,"English")
+        config.set_active_library(self.old)
+        self.env.stop()
+        self.temp.cleanup()
+
+    def test_git_controls_are_optional_and_in_top_bar(self):
+        self.window.show()
+        self.app.processEvents()
+        self.assertFalse(self.window.pull_button.isHidden())
+        self.assertFalse(self.window.pull_button.isEnabled())
+        library=replace(self.library,git=config.GitSettings(enabled=True,author_name="Julian",author_email="j@example.com",sync_mode="manual"))
+        self.window.settings.libraries=[library]
+        self.window.git_controller.update_controls()
+        self.app.processEvents()
+        self.assertFalse(self.window.pull_button.isHidden())
+        self.assertFalse(self.window.push_button.isHidden())
+        self.assertEqual(self.window.pull_button.parent(),self.window.top_bar)
+
+    def test_settings_roundtrip_preserves_git_settings(self):
+        library=replace(self.library,git=config.GitSettings(enabled=True,branch="main",author_name="Julian",author_email="j@example.com",sync_mode="manual",paused=True))
+        dialog=SettingsDialog(config.AppSettings(libraries=[library]))
+        self.assertEqual(dialog.read_settings().libraries[0].git,library.git)
+        dialog.close()
+
+    def test_push_is_disabled_without_unpublished_commits_and_during_work(self):
+        library = replace(self.library,git=config.GitSettings(enabled=True,sync_mode="manual"))
+        self.window.settings.libraries=[library]
+        controller = self.window.git_controller
+        key = str(library.root)
+        with patch.object(controller,"probe_availability"):
+            controller.availability[key]={"pull":True,"push":False,"reason":"No local commits to publish."}
+            controller.update_controls()
+            self.assertTrue(self.window.pull_button.isEnabled())
+            self.assertFalse(self.window.push_button.isEnabled())
+            controller.availability[key]["push"]=True
+            controller.update_controls()
+            self.assertTrue(self.window.push_button.isEnabled())
+            self.window.edit_tab._library_operation_active=True
+            try:
+                controller.update_controls()
+                self.assertFalse(self.window.pull_button.isEnabled())
+                self.assertFalse(self.window.push_button.isEnabled())
+            finally:
+                self.window.edit_tab._library_operation_active=False
+
+    def test_unsaved_form_is_detected_without_blocking_a_clean_form(self):
+        tab=self.window.edit_tab
+        tab.list_widget.setCurrentRow(0)
+        self.assertFalse(self.window.git_controller.form_open())
+        tab.edit_value.setText("22k")
+        self.assertTrue(self.window.git_controller.form_open())
+
+    def test_selecting_a_part_does_not_read_models_or_unrelated_footprints(self):
+        from apium_lib.library_transactions import file_hash
+        self.library.models.mkdir()
+        model = self.library.models/"large.step"
+        model.write_bytes(b"model data"*10000)
+        unrelated = self.library.footprints/"Other.kicad_mod"
+        unrelated.write_text('(footprint "Other")')
+        with patch("apium_lib.library_transactions.file_hash",wraps=file_hash) as hashes:
+            self.window.edit_tab.list_widget.setCurrentRow(0)
+            self.window.edit_tab.list_widget.setCurrentItem(None)
+        self.assertEqual([call.args[0] for call in hashes.call_args_list],[self.library.symbols])
+
+    def test_external_footprint_change_blocks_saving_a_stale_form(self):
+        footprint = self.library.footprints/"R.kicad_mod"
+        footprint.write_text('(footprint "R" (model "old.step"))')
+        tab = self.window.edit_tab
+        item = tab.list_widget.item(0)
+        data = item.data(Qt.UserRole)
+        data["properties"]["Footprint"] = "Test:R"
+        item.setData(Qt.UserRole,data)
+        tab.list_widget.setCurrentRow(0)
+        footprint.write_text('(footprint "R" (model "new.step"))')
+        with patch("apium_lib.gui.tabs.edit_tab.save_part") as save, patch("apium_lib.gui.tabs.edit_tab.QMessageBox.critical") as error:
+            tab._save_changes()
+        save.assert_not_called()
+        error.assert_called_once()
+
+    def test_save_runs_in_a_worker_and_keeps_processing_gui_events(self):
+        import threading
+        main_thread = threading.get_ident()
+        event = threading.Event()
+        observed = []
+        self.window.edit_tab.list_widget.setCurrentRow(0)
+        def save(*args):
+            observed.append((threading.get_ident(),event.wait(5)))
+            return True
+        QTimer.singleShot(20,event.set)
+        with patch("apium_lib.gui.tabs.edit_tab.save_part",side_effect=save):
+            self.window.edit_tab._save_changes()
+        self.assertEqual(len(observed),1)
+        self.assertNotEqual(observed[0][0],main_thread)
+        self.assertTrue(observed[0][1])
+
+    def test_header_places_git_between_tabs_and_right_aligned_library_controls(self):
+        self.window.settings.libraries=[replace(self.library,git=config.GitSettings(enabled=True))]
+        self.window.git_controller.update_controls()
+        self.window.show()
+        self.app.processEvents()
+        self.assertEqual(self.window.tabs.cornerWidget(Qt.TopRightCorner),self.window.top_bar)
+        self.assertLess(self.window.pull_button.x(),self.window.library_selector.x())
+        self.assertLess(self.window.library_selector.x(),self.window.settings_button.x())
+
+    def test_automatic_queue_includes_inactive_libraries_only_when_enabled(self):
+        automatic=replace(self.library,git=config.GitSettings(enabled=True,author_name="J",author_email="j@example.com"))
+        inactive=replace(automatic,name="Inactive",root=self.root/"inactive")
+        paused=replace(automatic,name="Paused",root=self.root/"paused",git=replace(automatic.git,paused=True))
+        manual=replace(automatic,name="Manual",root=self.root/"manual",git=replace(automatic.git,sync_mode="manual"))
+        self.window.settings.libraries=[automatic,inactive,paused,manual]
+        with patch.object(self.window.git_controller,"enqueue") as enqueue:
+            self.window.git_controller.tick()
+        self.assertEqual([call.args[0].name for call in enqueue.call_args_list],[automatic.name,"Inactive"])
+
+    def test_conflict_authors_are_plain_text_and_choices_preserve_decisions(self):
+        conflict=Conflict("id","Test.kicad_sym","R","Value","10k","22k","47k","Julian","John <Doe>")
+        dialog=ConflictDialog({"conflicts":[conflict.to_dict()],"decisions":{}})
+        labels=dialog.findChildren(QLabel)
+        author_label=next(label for label in labels if "John <Doe>" in label.text())
+        self.assertEqual(author_label.textFormat(),Qt.PlainText)
+        dialog.choices[0][1].setCurrentIndex(1)
+        dialog.reject()
+        self.assertEqual(dialog.decisions,{"id":"local"})
+        install_language(self.app,"German")
+        runtime = ConflictDialog({"conflicts":[Conflict("runtime","Test.kicad_sym","R","Value","Automatic","Manual","Settings").to_dict()],"decisions":{}})
+        values = [label.text() for label in runtime.findChildren(QLabel)]
+        self.assertTrue(all(value in values for value in ("Automatic","Manual","Settings")))
+        runtime.close()
+
+    def test_preview_draws_footprint_outlines_and_three_point_arcs(self):
+        scene = QGraphicsScene()
+        text = '(footprint "R" (fp_line (start 0 0) (end 2 1)) (fp_rect (start -2 -2) (end 2 2)) (fp_circle (center 0 0) (end 1 0)) (fp_arc (start 1 0) (mid 0 1) (end -1 0)) (future_field "preserved"))'
+        draw_geometry(scene,text)
+        self.assertEqual(len(scene.items()),4)
+        self.assertTrue(all(item.data(0) for item in scene.items()))
+        self.assertGreaterEqual(scene.itemsBoundingRect().width(),4)
+
+    def test_dialog_labels_in_four_languages(self):
+        for language in ("English","German","Spanish","Mandarin"):
+            install_language(self.app,language)
+            dialogs=[LibraryGitDialog(self.library),CloneDialog(),ConflictDialog({"conflicts":[],"decisions":{}})]
+            self.assertEqual(dialogs[0].windowTitle(),tr("Library Git Settings"))
+            self.assertEqual(dialogs[1].windowTitle(),tr("Download library via Git"))
+            self.assertEqual(dialogs[2].windowTitle(),tr("Resolve library conflicts"))
+            for dialog in dialogs:dialog.close()
