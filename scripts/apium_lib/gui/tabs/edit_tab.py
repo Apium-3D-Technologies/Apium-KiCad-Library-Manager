@@ -133,8 +133,8 @@ class EditTab(QWidget):
         self.edit_footprint = QLineEdit()
         self.edit_footprint.setToolTip("Link to the PCB footprint file. Format: 'Library:FootprintName'")
         
-        self.remap_btn = QPushButton("Remap Pads")
-        self.remap_btn.setToolTip("Visually map Symbol Pins to Footprint Pads")
+        self.remap_btn = QPushButton("Edit Pads/Pins")
+        self.remap_btn.setToolTip("Edit pin numbers, names and modes, rename pads and match pins to pads")
         self.remap_btn.setFixedWidth(120)
         self.remap_btn.setEnabled(False)
         
@@ -944,50 +944,25 @@ class EditTab(QWidget):
         dlg = PadMappingDialog(body, str(fp_path), self)
         
         if dlg.exec_():
-            pin_map, name_map, pin_number_map, pad_number_map = dlg.get_mapping_results()
-            
-            # 1. Pin Map Changes (Pad updates)
-            # mapping is {pin_num: new_pad_num}
-            pad_changes = {p: m for p, m in pin_map.items() if m and m != p}
-            pin_number_changes = {
-                old: new for old, new in pin_number_map.items() if new and new != old
-            }
-            pad_number_changes = {
-                old: new for old, new in pad_number_map.items() if new and new != old
-            }
-            remap_changes = {
-                old: new
-                for old, new in pad_changes.items()
-                if pin_number_changes.get(old) != new
-            }
-            
-            # 2. Name Map Changes
-            # name_map is {pin_num: new_name}
-            # We only have entries that were ostensibly edited, but check against original?
-            # The dialog puts them in name_map only if edited.
-            # But let's verify actually changed from default if possible?
-            # Dialog logic: _on_cell_changed adds to name_mapping.
-            # So name_map contains all touched name cells.
-            
-            name_changes = name_map # Trust the dialog
-            
-            if pad_changes or name_changes or pad_number_changes:
+            _, name_changes, pin_number_changes, pad_number_changes, mode_changes = dlg.get_mapping_results()
+
+            if pin_number_changes or name_changes or pad_number_changes or mode_changes:
                 if update_symbol_and_footprint_pins(
                     SYMBOLS_PATH,
                     sym_data["name"],
                     fp_path,
-                    pad_changes,
+                    pin_number_changes,
                     pad_number_changes,
                     name_changes,
+                    mode_changes,
                 ):
                     msg = []
-                    if remap_changes: msg.append(f"{len(remap_changes)} pin(s) remapped")
-                    if name_changes: msg.append(f"{len(name_changes)} pin(s) renamed")
-                    if pin_number_changes:
-                        msg.append(f"{len(pin_number_changes)} pin/pad number(s) updated")
-                    
+                    if pin_number_changes: msg.append(f"{len(pin_number_changes)} pin number(s) updated")
+                    if pad_number_changes: msg.append(f"{len(pad_number_changes)} pad number(s) updated")
+                    if name_changes: msg.append(f"{len(name_changes)} pin name(s) updated")
+                    if mode_changes: msg.append(f"{len(mode_changes)} pin mode(s) updated")
                     self.status_label.setText(" & ".join(msg) + ".")
-                    
+
                     # Refresh
                     self.list_widget.setCurrentItem(item) 
                     self.search_components()

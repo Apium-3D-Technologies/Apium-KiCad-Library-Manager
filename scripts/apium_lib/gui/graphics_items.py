@@ -13,6 +13,8 @@ class PadItem(QGraphicsRectItem):
     def __init__(self, pad: PadData):
         super().__init__()
         self.pad = pad
+        self.edit_number = None
+        self.setAcceptedMouseButtons(Qt.LeftButton)
         w, h = pad.size
         # Center the rect
         self.setRect(-w/2, -h/2, w, h)
@@ -29,6 +31,19 @@ class PadItem(QGraphicsRectItem):
         
         self.is_highlighted = False
         
+    def mousePressEvent(self, event):
+        if self.edit_number:
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.edit_number:
+            self.edit_number()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
     def set_highlight(self, active: bool):
         self.is_highlighted = active
         self.update()
@@ -81,6 +96,9 @@ class SymbolPinItem(QGraphicsLineItem):
     def __init__(self, pin: SymbolPin):
         super().__init__()
         self.pin = pin
+        self.edit_number = None
+        self.setAcceptedMouseButtons(Qt.LeftButton)
+        self.setToolTip("Double-click to edit the pin number")
         
         # Calculate line end based on rotation/length
         rad = math.radians(pin.rotation)
@@ -94,6 +112,19 @@ class SymbolPinItem(QGraphicsLineItem):
         
         self.is_highlighted = False
         
+    def mousePressEvent(self, event):
+        if self.edit_number:
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.edit_number:
+            self.edit_number()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
     def set_highlight(self, active: bool):
         self.is_highlighted = active
         self.update()

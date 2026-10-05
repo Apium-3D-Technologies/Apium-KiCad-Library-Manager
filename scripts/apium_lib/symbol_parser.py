@@ -2,6 +2,12 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Tuple, Optional
 
+PIN_MODES = (
+    "input", "output", "bidirectional", "tri_state", "passive", "free",
+    "unspecified", "power_in", "power_out", "open_collector", "open_emitter",
+    "no_connect",
+)
+
 @dataclass
 class SymbolPin:
     number: str
@@ -116,7 +122,7 @@ class SymbolParser:
         length = float(len_m.group(1)) if len_m else 2.54
         
         # Extract name
-        name_m = re.search(r'\(name\s+"([^"]+)"', content)
+        name_m = re.search(r'\(name\s+"([^"]*)"', content)
         name = name_m.group(1) if name_m else "?"
         
         # Extract number

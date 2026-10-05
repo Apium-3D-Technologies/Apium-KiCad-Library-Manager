@@ -1,32 +1,45 @@
-import logging
-import math
-from typing import Dict, List, Optional
+from typing import Dict, List
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
     QTableWidget, QTableWidgetItem, QHeaderView,
-    QGraphicsView, QGraphicsScene, 
-    QPushButton, QDialogButtonBox, QSplitter, QFrame, QMessageBox, QCheckBox, QAbstractItemView
+    QGraphicsScene,
+    QPushButton, QSplitter, QFrame, QMessageBox, QComboBox, QAbstractItemView,
+    QInputDialog, QLineEdit, QGraphicsSimpleTextItem
 )
-from PyQt5.QtCore import Qt, QRectF
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QPen, QBrush, QColor, QPainterPath
 
 from ..footprint_parser import FootprintParser
-from ..symbol_parser import SymbolParser, SymbolPin, SymbolData
+from ..symbol_parser import PIN_MODES, SymbolParser, SymbolPin, SymbolData
 from .graphics_items import PadItem, SymbolPinItem, ZoomableView
 
+class EditablePinNumberItem(QGraphicsSimpleTextItem):
+    """A pin number label that opens its editor on double click."""
+    def __init__(self, number, edit_callback):
+        super().__init__(number)
+        self.edit_callback = edit_callback
+        self.setAcceptedMouseButtons(Qt.LeftButton)
+        self.setCursor(Qt.IBeamCursor)
+        self.setToolTip("Double-click to edit the pin number")
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.edit_callback()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+
 class PadMappingDialog(QDialog):
-    """
-    Dialog allows user to visually map symbol pins to footprint pads.
-    Features:
-    - 3-Pane Layout: Symbol Preview, Mapping Table, Footprint Preview
-    - Interactive Highlighting
-    - Zoom/Pan support
-    - Pin Renaming
-    """
+    """Edit symbol pins and footprint pads with live previews and KiCad matching."""
     def __init__(self, symbol_body: str, footprint_path: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Pad Mapping Visualizer")
+        self.setWindowTitle("Edit Pads/Pins")
         self.resize(1400, 700)
+        self.setMinimumSize(1400, 700)
         
         self.symbol_body = symbol_body
         self.footprint_path = footprint_path
@@ -35,9 +48,13 @@ class PadMappingDialog(QDialog):
         self.name_mapping = {} # {Pin Number: New Name} (Only if changed)
         self.pin_number_mapping = {} # {Original Pin Number: New Pin Number}
         self.pad_number_mapping = {} # {Original Pad Number: New Pad Number}
+        self.mode_mapping = {}
+        self.pin_labels = {}
+        self.original_names = {}
+        self.original_modes = {}
         
-        self.pin_items: Dict[str, SymbolPinItem] = {}
-        self.pad_items: Dict[str, PadItem] = {}
+        self.pin_items: Dict[str, List[SymbolPinItem]] = {}
+        self.pad_items: Dict[str, List[PadItem]] = {}
         self.symbol_pins_list: List[SymbolPin] = []
         
         self._init_ui()
@@ -71,24 +88,22 @@ class PadMappingDialog(QDialog):
         table_container = QFrame()
         table_layout = QVBoxLayout(table_container)
         
-        # Header with edit-mode checkboxes
-        center_header = QHBoxLayout()
-        center_header.addWidget(QLabel("<b>Pin Mapping</b>"))
-        center_header.addStretch()
-        self.chk_edit_numbers = QCheckBox("Edit Pin Numbers")
-        self.chk_edit_numbers.setToolTip(
-            "Rename the selected pin and its mapped footprint pad together"
+        table_layout.addWidget(QLabel("<b>Edit Pads/Pins</b>"))
+        hint = QLabel(
+            "Double-click numbers in either preview to edit them.\n"
+            "Mapping a pad sets the symbol pin number to its pad number (KiCad)."
         )
-        self.chk_edit_numbers.stateChanged.connect(self._on_edit_numbers_toggled)
-        center_header.addWidget(self.chk_edit_numbers)
-        self.chk_edit_names = QCheckBox("Edit Pin Names")
-        self.chk_edit_names.stateChanged.connect(self._on_edit_names_toggled)
-        center_header.addWidget(self.chk_edit_names)
-        table_layout.addLayout(center_header)
-        
+        hint.setWordWrap(True)
+        table_layout.addWidget(hint)
+
         self.table = QTableWidget()
-        self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels(["Pin Num", "Pin Name", "Mapped Pad"])
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels(["Pin Number", "Pin Name", "Pin Mode", "Mapped Pad"])
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(
+            QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
+            | QAbstractItemView.AnyKeyPressed
+        )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -138,7 +153,7 @@ class PadMappingDialog(QDialog):
         splitter.addWidget(fp_container)
         
         # Panel Ratios
-        splitter.setSizes([400, 400, 600]) 
+        splitter.setSizes([400, 600, 400])
         layout.addWidget(splitter)
 
     def _reset_sym_view(self):
@@ -195,49 +210,60 @@ class PadMappingDialog(QDialog):
             r = circle.radius
             self.sym_scene.addEllipse(cx-r, cy-r, 2*r, 2*r, pen)
             
-        # Pins
+        # Stable original-number keys also cover stacked/multi-unit pins.
         for pin in sym_data.pins:
+            number = pin.number
             p_item = SymbolPinItem(pin)
+            p_item.edit_number = lambda number=number: self._edit_pin_number(number)
             self.sym_scene.addItem(p_item)
-            self.pin_items[pin.number] = p_item
-            
-            # Text Limit (Number only, placed near pin)
-            t_num = self.sym_scene.addSimpleText(pin.number)
-            t_num.setBrush(QBrush(QColor("black")))
-            t_num.setScale(0.05) 
-            t_num.setPos(pin.x, pin.y - 2.0)
+            self.pin_items.setdefault(number, []).append(p_item)
+
+            label = EditablePinNumberItem(
+                number, lambda number=number: self._edit_pin_number(number)
+            )
+            self.sym_scene.addItem(label)
+            label.setBrush(QBrush(QColor("black")))
+            label.setScale(0.05)
+            label.setPos(pin.x, pin.y - 2.0)
+            self.pin_labels.setdefault(number, []).append(label)
 
     def _populate_footprint_scene(self, pads):
         for pad in pads:
+            number = pad.number
             p_item = PadItem(pad)
+            if number:  # Unnumbered mechanical pads have no electrical identity.
+                p_item.edit_number = lambda number=number: self._edit_pad_number(number)
+                p_item.setToolTip("Double-click to edit the pad number")
             self.fp_scene.addItem(p_item)
-            self.pad_items[pad.number] = p_item
+            self.pad_items.setdefault(number, []).append(p_item)
 
     def _populate_table(self):
-        # Sort pins by number naturally
-        self.symbol_pins_list.sort(key=lambda p: (0, int(p.number)) if p.number.isdigit() else (1, p.number))
-
+        self.symbol_pins_list.sort(
+            key=lambda p: (0, int(p.number)) if p.number.isdigit() else (1, p.number)
+        )
         self.table.blockSignals(True)
         try:
             self.table.setRowCount(len(self.symbol_pins_list))
-            for r, pin in enumerate(self.symbol_pins_list):
-                # Pin Num (Initially ReadOnly, togglable)
-                item_num = QTableWidgetItem(pin.number)
-                item_num.setFlags(item_num.flags() ^ Qt.ItemIsEditable)
-                item_num.setData(Qt.UserRole, pin.number)
-                self.table.setItem(r, 0, item_num)
-
-                # Pin Name (Initially ReadOnly, togglable)
-                item_name = QTableWidgetItem(pin.name)
-                item_name.setFlags(item_name.flags() ^ Qt.ItemIsEditable)
-                self.table.setItem(r, 1, item_name)
-
-                # Mapped Pad (Editable)
-                default_map = pin.number if pin.number in self.pad_items else ""
-                self.mapping[pin.number] = default_map
-                item_pad = QTableWidgetItem(default_map)
-                item_pad.setData(Qt.UserRole, default_map)
-                self.table.setItem(r, 2, item_pad)
+            for row, pin in enumerate(self.symbol_pins_list):
+                number = QTableWidgetItem(pin.number)
+                number.setData(Qt.UserRole, pin.number)
+                self.table.setItem(row, 0, number)
+                self.table.setItem(row, 1, QTableWidgetItem(pin.name))
+                self.original_names[pin.number] = pin.name
+                self.original_modes[pin.number] = pin.type
+                mode = QComboBox()
+                mode.addItems(PIN_MODES)
+                mode.setCurrentText(pin.type)
+                mode.currentTextChanged.connect(
+                    lambda value, row=row: self._on_mode_changed(row, value)
+                )
+                self.table.setCellWidget(row, 2, mode)
+                default_pad = pin.number if pin.number in self.pad_items else ""
+                self.mapping[pin.number] = default_pad
+                pad = QTableWidgetItem(default_pad)
+                pad.setData(Qt.UserRole, default_pad or None)
+                pad.setToolTip("Choose a pad number; this becomes the symbol pin number in KiCad")
+                self.table.setItem(row, 3, pad)
         finally:
             self.table.blockSignals(False)
 
@@ -246,146 +272,155 @@ class PadMappingDialog(QDialog):
         self._reset_sym_view()
         self._reset_fp_view()
 
-    def _on_edit_names_toggled(self, state):
-        editable = (state == Qt.Checked)
-        for r in range(self.table.rowCount()):
-            item = self.table.item(r, 1)
-            flags = item.flags()
-            if editable:
-                flags |= Qt.ItemIsEditable
-            else:
-                flags &= ~Qt.ItemIsEditable
-            item.setFlags(flags)
+    def _rows_for_pin(self, original):
+        return [row for row in range(self.table.rowCount())
+                if self.table.item(row, 0).data(Qt.UserRole) == original]
 
-    def _on_edit_numbers_toggled(self, state):
-        editable = (state == Qt.Checked)
-        for r in range(self.table.rowCount()):
-            pin_item = self.table.item(r, 0)
-            flags = pin_item.flags()
-            if editable:
-                flags |= Qt.ItemIsEditable
-            else:
-                flags &= ~Qt.ItemIsEditable
-            pin_item.setFlags(flags)
+    def _current_pad_number(self, original):
+        return self.pad_number_mapping.get(original, original)
 
-            # Mapping and renumbering represent different operations.  Lock the
-            # mapped pad while renumbering so the selected pad is unambiguous.
-            pad_item = self.table.item(r, 2)
-            flags = pad_item.flags()
-            if editable:
-                flags &= ~Qt.ItemIsEditable
-            else:
-                flags |= Qt.ItemIsEditable
-            pad_item.setFlags(flags)
+    def _find_pad(self, number):
+        return next((original for original in self.pad_items
+                     if original and self._current_pad_number(original) == number), None)
+
+    def _set_pin_number(self, original, number):
+        self.pin_number_mapping[original] = number
+        for row in self._rows_for_pin(original):
+            self.table.item(row, 0).setText(number)
+        for item in self.pin_items[original]:
+            item.pin.number = number
+            item.update()
+        for label in self.pin_labels[original]:
+            label.setText(number)
+
+    def _set_pin_mapping(self, original, pad_number, pad_identity):
+        self.mapping[original] = pad_number
+        for row in self._rows_for_pin(original):
+            item = self.table.item(row, 3)
+            item.setText(pad_number)
+            item.setData(Qt.UserRole, pad_identity)
+
+    def _edit_pin_number(self, original):
+        row = self._rows_for_pin(original)[0]
+        self.table.selectRow(row)
+        number, ok = QInputDialog.getText(
+            self, "Edit Pin Number", "Pin Number:", QLineEdit.Normal,
+            self.table.item(row, 0).text(),
+        )
+        if ok:
+            self.table.item(row, 0).setText(number)
+
+    def _edit_pad_number(self, original):
+        number, ok = QInputDialog.getText(
+            self, "Edit Pad Number", "Pad Number:", QLineEdit.Normal,
+            self._current_pad_number(original),
+        )
+        if not ok:
+            return
+        number = number.strip()
+        if not self._valid_number(number):
+            QMessageBox.warning(self, "Invalid Pad Number", "Enter a nonempty pad number without quotes or parentheses.")
+            return
+        self.pad_number_mapping[original] = number
+        for item in self.pad_items[original]:
+            item.pad.number = number
+            item.update()
+        self.table.blockSignals(True)
+        try:
+            for pin in self.pin_items:
+                row = self._rows_for_pin(pin)[0]
+                pad_item = self.table.item(row, 3)
+                if pad_item.data(Qt.UserRole) == original:
+                    self._set_pin_mapping(pin, number, original)
+                    self._set_pin_number(pin, number)
+                elif not pad_item.text() and self.table.item(row, 0).text() == number:
+                    self._set_pin_mapping(pin, number, original)
+        finally:
+            self.table.blockSignals(False)
+        self._on_row_selected()
+
+    def _on_mode_changed(self, row, value):
+        original = self.table.item(row, 0).data(Qt.UserRole)
+        self.mode_mapping[original] = value
+        for other_row in self._rows_for_pin(original):
+            combo = self.table.cellWidget(other_row, 2)
+            combo.blockSignals(True)
+            combo.setCurrentText(value)
+            combo.blockSignals(False)
+        for item in self.pin_items[original]:
+            item.pin.type = value
 
     def _on_row_selected(self):
         rows = self.table.selectionModel().selectedRows()
-        if not rows: return
-        
-        row = rows[0].row()
-        pin_num = self.table.item(row, 0).text()
-        mapped_pad = self.table.item(row, 2).text()
-        
-        # Highlight Pin
-        for item in self.pin_items.values(): item.set_highlight(False)
-        if pin_num in self.pin_items:
-            self.pin_items[pin_num].set_highlight(True)
-            
-        # Highlight Pad
-        for item in self.pad_items.values(): item.set_highlight(False)
-        if mapped_pad in self.pad_items:
-            self.pad_items[mapped_pad].set_highlight(True)
-            
+        row = rows[0].row() if rows else None
+        original_pin = self.table.item(row, 0).data(Qt.UserRole) if row is not None else None
+        original_pad = self.table.item(row, 3).data(Qt.UserRole) if row is not None else None
+        for original, items in self.pin_items.items():
+            for item in items:
+                item.set_highlight(original == original_pin)
+        for original, items in self.pad_items.items():
+            for item in items:
+                item.set_highlight(original == original_pad)
+
     def _on_cell_changed(self, row, col):
-        pin_item = self.table.item(row, 0)
-        original_pin_num = pin_item.data(Qt.UserRole)
-        
-        if col == 1: # Name
-            new_name = self.table.item(row, 1).text().strip()
-            self.name_mapping[original_pin_num] = new_name
-
-        elif col == 0: # Pin Number
-            new_number = pin_item.text().strip()
-            mapped_pad_item = self.table.item(row, 2)
-            if mapped_pad_item is None:
-                return
-            original_pad_num = mapped_pad_item.data(Qt.UserRole)
-
-            self.pin_number_mapping[original_pin_num] = new_number
-            if original_pad_num:
-                self.pad_number_mapping[original_pad_num] = new_number
-
-                # The table represents the resulting mapping, so keep it in sync
-                # with the pad number that will be written to the footprint.
-                self.table.blockSignals(True)
-                mapped_pad_item.setText(new_number)
-                self.table.blockSignals(False)
-                self.mapping[original_pin_num] = new_number
-            
-        elif col == 2: # Mapped Pad
-            mapped_pad_item = self.table.item(row, 2)
-            new_pad = mapped_pad_item.text().strip()
-            self.mapping[original_pin_num] = new_pad
-            self.table.blockSignals(True)
-            mapped_pad_item.setData(Qt.UserRole, new_pad)
+        original = self.table.item(row, 0).data(Qt.UserRole)
+        value = self.table.item(row, col).text().strip()
+        self.table.blockSignals(True)
+        try:
+            if col == 0:
+                self._set_pin_number(original, value)
+                # Pin renumbering is independent of footprint renumbering.
+                # Re-match by number or leave the pin explicitly unmapped.
+                identity = self._find_pad(value)
+                self._set_pin_mapping(original, value if identity is not None else "", identity)
+            elif col == 1:
+                self.name_mapping[original] = value
+                for other_row in self._rows_for_pin(original):
+                    self.table.item(other_row, 1).setText(value)
+                for item in self.pin_items[original]:
+                    item.pin.name = value
+            elif col == 3:
+                identity = self._find_pad(value)
+                self._set_pin_mapping(original, value, identity)
+                if identity is not None:
+                    self._set_pin_number(original, value)
+        finally:
             self.table.blockSignals(False)
-            
-            # Update highlights if selected
-            current_rows = self.table.selectionModel().selectedRows()
-            if current_rows and current_rows[0].row() == row:
-                self._on_row_selected()
+        self._on_row_selected()
+
+    @staticmethod
+    def _valid_number(number):
+        return bool(number) and not any(char.isspace() or char in '\\\"()' for char in number)
 
     def accept(self):
-        """Reject incomplete pin/pad renames before any files are changed."""
-        pad_renames = {}
-        for r in range(self.table.rowCount()):
-            pin_item = self.table.item(r, 0)
-            original_pin_num = pin_item.data(Qt.UserRole)
-            new_pin_num = pin_item.text().strip()
-            if new_pin_num == original_pin_num:
-                continue
-
-            if not new_pin_num:
-                QMessageBox.warning(self, "Invalid Pin Number", "Pin numbers cannot be empty.")
-                return
-
-            original_pad_num = self.table.item(r, 2).data(Qt.UserRole)
-            if not original_pad_num:
-                QMessageBox.warning(
-                    self,
-                    "Pad Not Found",
-                    f"Pin {original_pin_num} has no mapped footprint pad to rename.",
-                )
-                return
-
-            previous_number = pad_renames.get(original_pad_num)
-            if previous_number and previous_number != new_pin_num:
-                QMessageBox.warning(
-                    self,
-                    "Conflicting Pad Numbers",
-                    f"Footprint pad {original_pad_num} cannot be renamed twice.",
-                )
-                return
-            pad_renames[original_pad_num] = new_pin_num
-
-        final_pad_numbers = [
-            pad_renames.get(number, number) for number in self.pad_items
-        ]
-        if len(final_pad_numbers) != len(set(final_pad_numbers)):
-            QMessageBox.warning(
-                self,
-                "Duplicate Pad Number",
-                "The new pad number is already used by another footprint pad.",
-            )
+        """Validate final identities, allowing number swaps and existing stacked pins/pads."""
+        final_pads = [self._current_pad_number(number) for number in self.pad_items if number]
+        if len(final_pads) != len(set(final_pads)):
+            QMessageBox.warning(self, "Duplicate Pad Number", "Different pads cannot end with the same number.")
             return
-
+        final_pins = {}
+        for row in range(self.table.rowCount()):
+            original = self.table.item(row, 0).data(Qt.UserRole)
+            number = self.table.item(row, 0).text().strip()
+            if not self._valid_number(number):
+                QMessageBox.warning(self, "Invalid Pin Number", "Enter a nonempty pin number without spaces, quotes or parentheses.")
+                return
+            if number in final_pins and final_pins[number] != original:
+                QMessageBox.warning(self, "Duplicate Pin Number", "Different pins cannot end with the same number.")
+                return
+            final_pins[number] = original
+            mapped = self.table.item(row, 3).text().strip()
+            if mapped and (mapped not in final_pads or mapped != number):
+                QMessageBox.warning(self, "Invalid Pad Mapping", f"Pin {number}: choose an existing pad number or clear Mapped Pad.")
+                return
         super().accept()
 
     def get_mapping_results(self):
-        """Return mappings for existing remaps and paired pin/pad renames."""
+        """Return only changed values, keyed by their original pin/pad identity."""
         return (
             self.mapping,
-            self.name_mapping,
-            self.pin_number_mapping,
-            self.pad_number_mapping,
+            {old: new for old, new in self.name_mapping.items() if new != self.original_names[old]},
+            {old: new for old, new in self.pin_number_mapping.items() if old != new},
+            {old: new for old, new in self.pad_number_mapping.items() if old != new},
+            {old: new for old, new in self.mode_mapping.items() if new != self.original_modes[old]},
         )

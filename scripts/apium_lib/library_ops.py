@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List, Dict, Optional
 
 from .config import FOOTPRINT_LIB_NAME, FOOTPRINTS_PATH, MODELS_PATH
+from .symbol_parser import PIN_MODES
 
 
 def sanitize_value(value: Optional[str]) -> str:
@@ -1053,8 +1054,11 @@ def _updated_symbol_pins_content(
     symbol_name: str,
     pin_mapping: Dict[str, str],
     name_mapping: Dict[str, str] = None,
+    mode_mapping: Dict[str, str] = None,
 ) -> Optional[str]:
     """Apply pin updates to symbol content without writing it to disk."""
+    if mode_mapping and any(mode not in PIN_MODES for mode in mode_mapping.values()):
+        return None
     # 1. Find the main symbol block
     symbol_start_pattern = f'(symbol "{symbol_name}"'
     start_idx = content.find(symbol_start_pattern)
@@ -1088,7 +1092,7 @@ def _updated_symbol_pins_content(
             if new_num != current_num:
                 new_chunk = re.sub(
                     r'(\(number\s+")' + re.escape(current_num) + r'(")',
-                    r'\g<1>' + new_num + r'\g<2>',
+                    lambda match: match.group(1) + new_num + match.group(2),
                     new_chunk,
                     count=1,
                 )
@@ -1096,16 +1100,25 @@ def _updated_symbol_pins_content(
 
         if name_mapping and current_num in name_mapping:
             new_name = sanitize_value(name_mapping[current_num])
-            name_match = re.search(r'\(name\s+"([^"]+)"', pin_chunk)
+            name_match = re.search(r'\(name\s+"([^"]*)"', pin_chunk)
             if name_match and name_match.group(1) != new_name:
                 current_name = name_match.group(1)
                 new_chunk = re.sub(
                     r'(\(name\s+")' + re.escape(current_name) + r'(")',
-                    r'\g<1>' + new_name + r'\g<2>',
+                    lambda match: match.group(1) + new_name + match.group(2),
                     new_chunk,
                     count=1,
                 )
                 modified = True
+
+        if mode_mapping and current_num in mode_mapping:
+            new_chunk = re.sub(
+                r'(\(pin\s+)\S+',
+                lambda match: match.group(1) + mode_mapping[current_num],
+                new_chunk,
+                count=1,
+            )
+            modified = True
 
         if modified:
             replacements.append((pin_start, pin_end, new_chunk))
@@ -1185,6 +1198,7 @@ def update_symbol_and_footprint_pins(
     pin_mapping: Dict[str, str],
     pad_mapping: Dict[str, str],
     name_mapping: Dict[str, str] = None,
+    mode_mapping: Dict[str, str] = None,
 ) -> bool:
     """Update a symbol and footprint together, restoring either on write failure."""
     if not lib_path.exists() or not footprint_path.exists():
@@ -1193,7 +1207,7 @@ def update_symbol_and_footprint_pins(
     symbol_content = lib_path.read_text(encoding="utf-8")
     footprint_content = footprint_path.read_text(encoding="utf-8")
     new_symbol_content = _updated_symbol_pins_content(
-        symbol_content, symbol_name, pin_mapping, name_mapping
+        symbol_content, symbol_name, pin_mapping, name_mapping, mode_mapping
     )
     new_footprint_content = _updated_footprint_pad_content(
         footprint_content, pad_mapping
