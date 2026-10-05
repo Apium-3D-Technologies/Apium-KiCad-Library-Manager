@@ -171,7 +171,7 @@ class GeometryReferenceDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Select Reference for {update_type.title()}")
         self.resize(520, 500) # Give enough initial height to avoid geometry warnings
-        self.setMinimumWidth(500)
+        self.setMinimumSize(520, 500)
         self.update_type = update_type # symbol, footprint, model
         self.resolved_lcsc = None
         self.local_file = None
@@ -398,7 +398,7 @@ class ManualImportDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Manual Part Import")
         self.resize(500, 500)
-        self.setMinimumWidth(500)
+        self.setMinimumSize(500, 500)
         self._create_layout()
         
     def _create_layout(self):

@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import QMainWindow, QTabWidget, QCheckBox, QApplication
 from .tabs.add_tab import AddTab
 from .tabs.remove_tab import RemoveTab
 from .tabs.edit_tab import EditTab
+from .window_policy import install_dialog_window_policy
 
 class ApiumLibraryManager(QMainWindow):
     """
@@ -19,8 +20,10 @@ class ApiumLibraryManager(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        install_dialog_window_policy()
         self.setWindowTitle("Apium KiCad Library Manager")
-        self.setFixedSize(1050, 800)
+        self.resize(1050, 800)
+        self.setMinimumSize(1050, 800)
 
         # Set application icon
         icon_path = Path(__file__).parent.parent.parent / "assets" / "icon.ico"
