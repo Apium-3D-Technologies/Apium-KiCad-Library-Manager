@@ -13,7 +13,7 @@ from .config import (
     FOOTPRINT_LIB_NAME,
 )
 from .lcsc_api import fetch_part_info
-from .jlc_wrapper import run_jlc2kicad, extract_value_from_symbol
+from .easyeda_importer import import_component, extract_value_from_symbol
 from .library_ops import (
     generate_part_id, 
     copy_footprint, 
@@ -79,7 +79,7 @@ def process_part(
         else:
             logging.warning(f"  Warning: Could not fetch part details, using LCSC number")
 
-        # Step 2: Download component files with JLC2KiCad
+        # Step 2: Download component files with the native EasyEDA importer
         logging.info(f"  Downloading component files...")
         
         # Determine all unique parts we need to download
@@ -107,11 +107,11 @@ def process_part(
             part_dir = temp_base / part
             part_dir.mkdir(parents=True, exist_ok=True)
             
-            # Optimization: Check if already downloaded? JLC2KiCad handles some, but let's be safe.
-            if not run_jlc2kicad(part, part_dir):
+            # Optimization: Check if already downloaded? the native EasyEDA importer handles some, but let's be safe.
+            if not import_component(part, part_dir):
                 if part == lcsc_number and not (ref_symbol and ref_footprint and ref_model):
                      # Only fatal if we NEED this part (i.e. it's the target and we aren't overriding everything)
-                     # Actually we always need target for metadata, but JLC2KiCad fail implies specific geometry fail usually.
+                     # Actually we always need target for metadata, but the native EasyEDA importer fail implies specific geometry fail usually.
                      # If we use references for everything, we might survive target geometry fail?
                      logging.warning(f"Failed to download {part}. Hopefully we don't need its geometry.")
                 elif part != lcsc_number:
@@ -368,7 +368,7 @@ def update_part_geometry(
         ref_dir = temp_dir / ref_lcsc
         ref_dir.mkdir(parents=True, exist_ok=True)
         
-        if not run_jlc2kicad(ref_lcsc, ref_dir):
+        if not import_component(ref_lcsc, ref_dir):
             return False, f"Failed to download reference part {ref_lcsc}"
             
         # 2. Perform Update based on type

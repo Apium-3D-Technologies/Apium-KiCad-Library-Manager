@@ -8,7 +8,6 @@ from pathlib import Path
 from apium_lib.config import TEMP_DIR
 from apium_lib.utils import extract_lcsc_number
 from apium_lib.part_processor import process_part
-from apium_lib.jlc_wrapper import configure_jlc_logging
 
 def main():
     parser = argparse.ArgumentParser(
@@ -36,7 +35,7 @@ Examples:
         "--verbose",
         "-v",
         action="store_true",
-        help="Enable verbose logging from JLC2KiCad",
+        help="Enable verbose logging from the native EasyEDA importer",
     )
 
     args = parser.parse_args()
@@ -45,8 +44,7 @@ Examples:
     log_level = logging.INFO if args.verbose else logging.CRITICAL
     logging.basicConfig(level=log_level, format="%(message)s")
     
-    # Configure JLC logging
-    configure_jlc_logging(args.verbose)
+    # Logging is handled by the application
 
     # Extract LCSC numbers from input
     lcsc_numbers = []

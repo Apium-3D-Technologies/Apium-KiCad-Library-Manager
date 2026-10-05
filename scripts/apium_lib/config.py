@@ -6,8 +6,6 @@ from pathlib import Path
 # REPO_ROOT is scripts/../.. -> apium-kicad-library
 REPO_ROOT = Path(__file__).parent.parent.parent
 
-# Submodule path
-JLC2KICAD_PATH = REPO_ROOT / "JLC2KiCad" / "JLC2KiCadLib"
 
 # Library paths
 SYMBOLS_DIR = REPO_ROOT / "symbols"

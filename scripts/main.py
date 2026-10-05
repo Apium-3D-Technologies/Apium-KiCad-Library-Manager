@@ -6,7 +6,6 @@ from PyQt5.QtWidgets import QApplication
 from PyQt5.QtGui import QFont
 
 from apium_lib.gui.main_window import ApiumLibraryManager
-from apium_lib.jlc_wrapper import configure_jlc_logging
 
 def main():
     parser = argparse.ArgumentParser(description="Apium KiCad Library Manager")
@@ -30,8 +29,7 @@ def main():
     console_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
     root_logger.addHandler(console_handler)
     
-    # Configure JLC logging
-    configure_jlc_logging(args.verbose)
+    # Logging is handled by the application
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
