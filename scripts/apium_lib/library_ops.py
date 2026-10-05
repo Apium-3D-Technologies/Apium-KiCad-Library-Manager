@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Dict, Optional
 
-from .config import FOOTPRINT_LIB_NAME, FOOTPRINTS_PATH, MODELS_PATH
+from . import config
 from .symbol_parser import PIN_MODES
 
 
@@ -556,7 +556,7 @@ def check_footprint_pads(source_dir: Path) -> bool:
     content = source_fp.read_text(encoding="utf-8")
     
     # Check for empty pad numbers: (pad "" ...
-    if re.search(r'\(pad\s+""', content):
+    if re.search(r'\(pad\s+""\s+(?!np_thru_hole)', content):
         return True
     return False
 
@@ -570,7 +570,7 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads
         return None
 
     source_fp = footprint_files[0]
-    target_pretty = target_dir / f"{FOOTPRINT_LIB_NAME}.pretty"
+    target_pretty = target_dir / f"{config.get_library().footprint_name}.pretty"
     target_pretty.mkdir(parents=True, exist_ok=True)
 
     fp_content = source_fp.read_text(encoding="utf-8")
@@ -584,7 +584,7 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads
     # Conditional Patching Logic
     if patch_pads:
         pad_matches = []
-        pattern = re.compile(r'\(pad\s+""\s+.*?\s+\(at\s+([-\d\.]+)\s+([-\d\.]+)')
+        pattern = re.compile(r'\(pad\s+""\s+(?!np_thru_hole).*?\s+\(at\s+([-\d\.]+)\s+([-\d\.]+)')
         
         for i, match in enumerate(pattern.finditer(fp_content)):
             try:
@@ -623,26 +623,27 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads
     else:
         logging.info("    Skipping pad patching (as requested).")
 
-    fp_content = re.sub(
-        r'\(model\s+"[^"]*"',
-        f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
-        fp_content,
-    )
+    def model_reference(match):
+        original = Path(match.group(1).replace("\\", "/")).name
+        stem = Path(original).stem
+        suffix = stem[len(source_fp.stem):] if stem.startswith(source_fp.stem + "_") else ""
+        extension = Path(original).suffix.lower() or ".step"
+        return '(model "' + config.get_library().model_reference(new_name + suffix + extension) + '"'
+
+    fp_content = re.sub(r'\(model\s+"([^"\n]+)"', model_reference, fp_content)
     fp_content = re.sub(
         r'\(model\s+([^\s"()][^\s()]*)\s*$',
-        f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
-        fp_content,
-        flags=re.MULTILINE,
+        lambda match: model_reference(match), fp_content, flags=re.MULTILINE,
     )
 
     target_fp = target_pretty / f"{new_name}.kicad_mod"
 
     if target_fp.exists():
         logging.warning(f"  Warning: Footprint '{new_name}' already exists, skipping")
-        return f"{FOOTPRINT_LIB_NAME}:{new_name}"
+        return f"{config.get_library().footprint_name}:{new_name}"
 
     target_fp.write_text(fp_content, encoding="utf-8")
-    return f"{FOOTPRINT_LIB_NAME}:{new_name}"
+    return f"{config.get_library().footprint_name}:{new_name}"
 
 def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) -> Optional[str]:
     """
@@ -652,7 +653,7 @@ def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) ->
         logging.warning(f"  Warning: Footprint file not found: {source_file}")
         return None
 
-    target_pretty = target_dir / f"{FOOTPRINT_LIB_NAME}.pretty"
+    target_pretty = target_dir / f"{config.get_library().footprint_name}.pretty"
     target_pretty.mkdir(parents=True, exist_ok=True)
 
     fp_content = source_file.read_text(encoding="utf-8")
@@ -669,18 +670,18 @@ def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) ->
     # Replace any existing model path with the new standard path
     # Check if a model exists first
     model_pattern = r'\(model\s+"[^"]*"'
-    model_block = f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"\n    (offset (xyz 0 0 0))\n    (scale (xyz 1 1 1))\n    (rotate (xyz 0 0 0))\n  )'
+    model_block = f'(model "{config.get_library().model_reference(new_name + ".step")}"\n    (offset (xyz 0 0 0))\n    (scale (xyz 1 1 1))\n    (rotate (xyz 0 0 0))\n  )'
 
     if re.search(model_pattern, fp_content):
          fp_content = re.sub(
             model_pattern,
-            f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
+            f'(model "{config.get_library().model_reference(new_name + ".step")}"',
             fp_content,
         )
          # Also handle the second regex for unquoted/complex if needed, but usually the first catches standard ones.
          fp_content = re.sub(
             r'\(model\s+([^\s"()][^\s()]*)\s*$',
-            f'(model "${{APIUM_LIB}}/3dmodels/{new_name}.step"',
+            f'(model "{config.get_library().model_reference(new_name + ".step")}"',
             fp_content,
             flags=re.MULTILINE,
         )
@@ -696,12 +697,12 @@ def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) ->
 
     if target_fp.exists():
         logging.warning(f"  Warning: Footprint '{new_name}' already exists, skipping overwrite")
-        # return f"{FOOTPRINT_LIB_NAME}:{new_name}" 
+        # return f"{config.get_library().footprint_name}:{new_name}"
         # For manual import, maybe we SHOULD overwrite? Or just use existing.
         # Let's assume overwrite or use existing is fine, return the ref.
     
     target_fp.write_text(fp_content, encoding="utf-8")
-    return f"{FOOTPRINT_LIB_NAME}:{new_name}"
+    return f"{config.get_library().footprint_name}:{new_name}"
 
 def import_manual_part(
     symbol_path: Path, 
@@ -713,11 +714,11 @@ def import_manual_part(
     """
     Orchestrate the manual import of a part.
     """
-    from .config import SYMBOLS_PATH, FOOTPRINTS_PATH, MODELS_PATH
+    from . import config
     
     # 1. Copy 3D Model
     if model_path and model_path.exists():
-        MODELS_PATH.mkdir(parents=True, exist_ok=True)
+        config.get_library().models.mkdir(parents=True, exist_ok=True)
         # Determine extension
         ext = model_path.suffix.lower()
         if ext not in ['.step', '.stp']:
@@ -725,7 +726,7 @@ def import_manual_part(
              # KiCad usually likes .step or .wrl.
              pass
         
-        target_model = MODELS_PATH / f"{part_id}.step" 
+        target_model = config.get_library().models / f"{part_id}.step"
         try:
             shutil.copy2(model_path, target_model)
         except Exception as e:
@@ -735,7 +736,7 @@ def import_manual_part(
     # 2. Copy Footprint
     footprint_ref = None
     if footprint_path and footprint_path.exists():
-        footprint_ref = copy_manual_footprint(footprint_path, FOOTPRINTS_PATH.parent, part_id)
+        footprint_ref = copy_manual_footprint(footprint_path, config.get_library().footprints.parent, part_id)
         if not footprint_ref:
             logging.error("Failed to copy/process footprint")
             return False
@@ -745,7 +746,7 @@ def import_manual_part(
         # metadata contains: MPN, Manufacturer, Description, Reference...
         res = merge_symbol_into_library(
             symbol_file=symbol_path,
-            target_lib=SYMBOLS_PATH,
+            target_lib=config.get_library().symbols,
             new_name=part_id,
             footprint_ref=footprint_ref,
             value_override=part_id, # Default value to Part ID/MPN
@@ -772,27 +773,28 @@ def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
 
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    for model in model_files:
+    footprint_files = list(source_dir.parent.glob("*.kicad_mod"))
+    base_name = footprint_files[0].stem if footprint_files else (model_files[0].stem if model_files else "")
+    for index, model in enumerate(sorted(set(model_files))):
         ext = model.suffix.lower()
-        target_model = target_dir / f"{new_name}{ext}"
-
+        suffix = model.stem[len(base_name):] if model.stem.startswith(base_name + "_") else ("" if index == 0 else "_" + str(index + 1))
+        target_model = target_dir / f"{new_name}{suffix}{ext}"
         if target_model.exists():
-            logging.info(f"  Note: 3D model already exists, skipping")
+            logging.info("3D model already exists: %s", target_model)
             continue
-
         shutil.copy2(model, target_model)
 
     return True
 
 def delete_footprint_and_model(symbol: dict):
     fp_name = symbol["name"]
-    fp_file = FOOTPRINTS_PATH / f"{fp_name}.kicad_mod"
+    fp_file = config.get_library().footprints / f"{fp_name}.kicad_mod"
     if fp_file.exists():
         logging.info(f"Deleting footprint: {fp_file}")
         fp_file.unlink()
 
     for ext in [".step", ".stp", ".wrl"]:
-        model_file = MODELS_PATH / f"{fp_name}{ext}"
+        model_file = config.get_library().models / f"{fp_name}{ext}"
         if model_file.exists():
             logging.info(f"Deleting 3D model: {model_file}")
             model_file.unlink()
@@ -924,7 +926,7 @@ def get_footprint_filename(footprint_name: str) -> Optional[Path]:
     if ":" in footprint_name:
         footprint_name = footprint_name.split(":")[1]
         
-    fp_file = FOOTPRINTS_PATH / f"{footprint_name}.kicad_mod"
+    fp_file = config.get_library().footprints / f"{footprint_name}.kicad_mod"
     if fp_file.exists():
         return fp_file
     return None

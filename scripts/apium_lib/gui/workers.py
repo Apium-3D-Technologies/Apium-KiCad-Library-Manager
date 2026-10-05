@@ -1,11 +1,12 @@
 
 import logging
 import shutil
+import tempfile
 import os
 from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal
 
-from ..config import TEMP_DIR
+from .. import config
 from ..lcsc_api import fetch_part_info
 from ..footprint_validator import validate_footprint
 from ..part_processor import process_part
@@ -64,14 +65,16 @@ class AddPartWorker(QThread):
 
     def __init__(self, lcsc_number, value_override=None, patch_confirmed=None, ref_sources=None, reference=None, jlc_status=None):
         super().__init__()
+        self.library = config.get_library()
         self.lcsc_number = lcsc_number
         self.value_override = value_override
         self.patch_confirmed = patch_confirmed
         self.ref_sources = ref_sources or {}
         self.reference = reference
         self.jlc_status = jlc_status
-        self.temp_dir = TEMP_DIR / "apium_kicad_import"
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="apium_import_"))
 
+    @config.library_worker
     def run(self):
         # Configure logging to emit signals
         handler = SignalLogHandler(self.log_message)
@@ -110,14 +113,16 @@ class UpdateGeometryWorker(QThread):
         update_type: 'symbol', 'footprint', or 'model'
         """
         super().__init__()
+        self.library = config.get_library()
         self.target_id = target_id
         self.target_lcsc = target_lcsc
         self.ref_lcsc = ref_lcsc
         self.update_type = update_type
         self.current_properties = current_properties
         self.local_file = Path(local_file) if local_file else None
-        self.temp_dir = TEMP_DIR / "apium_kicad_update"
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="apium_update_"))
 
+    @config.library_worker
     def run(self):
         handler = SignalLogHandler(self.log_message)
         logging.getLogger().addHandler(handler)

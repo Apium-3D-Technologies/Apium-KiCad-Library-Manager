@@ -5,13 +5,7 @@ import shutil
 import traceback
 from pathlib import Path
 
-from .config import (
-    SYMBOLS_DIR,
-    FOOTPRINTS_DIR,
-    MODELS_DIR,
-    SYMBOL_LIB_NAME,
-    FOOTPRINT_LIB_NAME,
-)
+from . import config
 from .lcsc_api import fetch_part_info
 from .easyeda_importer import import_component, extract_value_from_symbol
 from .library_ops import (
@@ -181,7 +175,7 @@ def process_part(
         if patch_confirmed is False:
             do_patch = False
             
-        footprint_ref = copy_footprint(footprint_source, FOOTPRINTS_DIR, part_id, patch_pads=do_patch)
+        footprint_ref = copy_footprint(footprint_source, config.get_library().footprints.parent, part_id, patch_pads=do_patch)
         if footprint_ref:
             logging.info(f"    -> {footprint_ref}")
         else:
@@ -189,7 +183,7 @@ def process_part(
 
         # Step 4: Merge symbol into library
         logging.info(f"  Merging symbol...")
-        target_symbol_lib = SYMBOLS_DIR / f"{SYMBOL_LIB_NAME}.kicad_sym"
+        target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
 
         if merge_symbol_into_library(
             symbol_file, 
@@ -206,7 +200,7 @@ def process_part(
             lcsc=lcsc_number,
             jlc_status=jlc_status
         ):
-            symbol_ref = f"{SYMBOL_LIB_NAME}:{part_id}"
+            symbol_ref = f"{config.get_library().symbol_name}:{part_id}"
             logging.info(f"    -> {symbol_ref}")
         else:
             logging.info(f"    → Failed")
@@ -219,7 +213,7 @@ def process_part(
             model_source = model_source_dir / "temp_footprint.pretty" / "packages3d"
         if not model_source.exists():
             model_source = model_source_dir / "temp_footprint.pretty" / "3dmodels"
-        if copy_3d_model(model_source, MODELS_DIR, part_id):
+        if copy_3d_model(model_source, config.get_library().models, part_id):
             logging.info(f"    -> {part_id}.step")
 
         logging.info(f"\n  [OK] Successfully added: {part_id}")
@@ -234,11 +228,11 @@ def process_part(
 
 def _replace_local_model_reference(target_id: str, model_extension: str) -> None:
     """Point the target footprint at its locally copied 3D model, if present."""
-    footprint_file = FOOTPRINTS_DIR / f"{FOOTPRINT_LIB_NAME}.pretty" / f"{target_id}.kicad_mod"
+    footprint_file = config.get_library().footprints.parent / f"{config.get_library().footprint_name}.pretty" / f"{target_id}.kicad_mod"
     if not footprint_file.exists():
         return
 
-    model_path = f"${{APIUM_LIB}}/3dmodels/{target_id}{model_extension}"
+    model_path = f"{config.get_library().model_reference(target_id + model_extension)}"
     content = footprint_file.read_text(encoding="utf-8")
     model_pattern = r'(\(model\s+)(?:"[^"]*"|[^\s()]+)'
     if re.search(model_pattern, content):
@@ -283,7 +277,7 @@ def update_part_geometry_from_file(
             if source_file.suffix.lower() != ".kicad_sym":
                 return False, "Select a .kicad_sym file for a symbol update."
 
-            target_symbol_lib = SYMBOLS_DIR / f"{SYMBOL_LIB_NAME}.kicad_sym"
+            target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
             from .library_ops import remove_symbol_from_library
             remove_symbol_from_library(target_symbol_lib, target_id)
 
@@ -312,7 +306,7 @@ def update_part_geometry_from_file(
             if source_file.suffix.lower() != ".kicad_mod":
                 return False, "Select a .kicad_mod file for a footprint update."
 
-            if not copy_manual_footprint(source_file, FOOTPRINTS_DIR, target_id):
+            if not copy_manual_footprint(source_file, config.get_library().footprints.parent, target_id):
                 return False, "Failed to copy local footprint into the library"
             return True, f"Footprint updated from local file {source_file.name}"
 
@@ -323,12 +317,12 @@ def update_part_geometry_from_file(
             # STEP and STP are equivalent formats; use .step so the standard
             # footprint model reference remains predictable.
             model_extension = ".step" if source_file.suffix.lower() in {".step", ".stp"} else ".wrl"
-            MODELS_DIR.mkdir(parents=True, exist_ok=True)
-            target_model = MODELS_DIR / f"{target_id}{model_extension}"
+            config.get_library().models.mkdir(parents=True, exist_ok=True)
+            target_model = config.get_library().models / f"{target_id}{model_extension}"
             shutil.copy2(source_file, target_model)
 
             for extension in {".step", ".stp", ".wrl", ".STEP", ".STP", ".WRL"}:
-                old_model = MODELS_DIR / f"{target_id}{extension}"
+                old_model = config.get_library().models / f"{target_id}{extension}"
                 if old_model.exists() and not old_model.samefile(target_model):
                     old_model.unlink()
 
@@ -382,7 +376,7 @@ def update_part_geometry(
             if not symbol_file.exists():
                  return False, "Reference symbol file not found"
             
-            target_symbol_lib = SYMBOLS_DIR / f"{SYMBOL_LIB_NAME}.kicad_sym"
+            target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
             
             # Remove old symbol first (clean replacement) - optional but safer to ensure clean slate?
             # Actually merge_symbol_into_library appends, it doesn't replace in-place well if it exists?
@@ -427,7 +421,7 @@ def update_part_geometry(
             if not fp_source.exists():
                 return False, "Reference footprint source not found"
             
-            fp_ref = copy_footprint(fp_source, FOOTPRINTS_DIR, target_id, patch_pads=True)
+            fp_ref = copy_footprint(fp_source, config.get_library().footprints.parent, target_id, patch_pads=True)
             
             if fp_ref:
                 return True, f"Footprint updated from {ref_lcsc}"
@@ -448,11 +442,11 @@ def update_part_geometry(
             
             # Naive delete of potential model files
             for ext in [".step", ".stp", ".wrl", ".STEP", ".STP", ".WRL"]:
-                old_f = MODELS_DIR / f"{target_id}{ext}"
+                old_f = config.get_library().models / f"{target_id}{ext}"
                 if old_f.exists():
                     old_f.unlink()
             
-            if copy_3d_model(model_source, MODELS_DIR, target_id):
+            if copy_3d_model(model_source, config.get_library().models, target_id):
                  return True, f"3D Model updated from {ref_lcsc}"
             else:
                  return False, "Failed to copy 3D model"

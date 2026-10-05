@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
     QDialog, QInputDialog
 )
 
-from ...config import SYMBOLS_PATH
+from ... import config
 from ...library_ops import (
     parse_symbols_from_library, 
     update_symbol_properties,
@@ -521,7 +521,7 @@ class EditTab(QWidget):
         self.save_btn.setEnabled(False)
         self.status_label.setText("")
 
-        symbols = parse_symbols_from_library(SYMBOLS_PATH)
+        symbols = parse_symbols_from_library(config.get_library().symbols)
         # Filter out derived symbols (like _0_1)
         main_symbols = [sym for sym in symbols if not sym["name"].endswith("_0_1")]
         
@@ -832,7 +832,7 @@ class EditTab(QWidget):
              new_props["Search"] = self.current_search_value
         
         # 1. Update Symbol
-        ok = update_symbol_properties(SYMBOLS_PATH, sym_name, new_props)
+        ok = update_symbol_properties(config.get_library().symbols, sym_name, new_props)
         if not ok:
             QMessageBox.critical(self, "Error", "Failed to update symbol properties.")
             return
@@ -926,14 +926,14 @@ class EditTab(QWidget):
         # Resolve footprint path
         # Assuming footprint_name is like "Library:Footprint" or just "Footprint"
         # Since we use a single lib "Apium-Library", we check there.
-        # But config defines FOOTPRINTS_PATH.
+        # But config defines config.get_library().footprints.
         
         if ":" in footprint_name:
             footprint_name = footprint_name.split(":")[1]
             
         # We need the full path to .kicad_mod
-        from ...config import FOOTPRINTS_PATH
-        fp_path = FOOTPRINTS_PATH / f"{footprint_name}.kicad_mod"
+        from ... import config
+        fp_path = config.get_library().footprints / f"{footprint_name}.kicad_mod"
         
         if not fp_path.exists():
             QMessageBox.warning(self, "Error", f"Footprint file not found:\n{fp_path}")
@@ -948,7 +948,7 @@ class EditTab(QWidget):
 
             if pin_number_changes or name_changes or pad_number_changes or mode_changes:
                 if update_symbol_and_footprint_pins(
-                    SYMBOLS_PATH,
+                    config.get_library().symbols,
                     sym_data["name"],
                     fp_path,
                     pin_number_changes,

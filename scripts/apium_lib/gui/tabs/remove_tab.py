@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QCheckBox, QScrollArea, QDialog, QSizePolicy
 )
 
-from ...config import SYMBOLS_PATH
+from ... import config
 from ...library_ops import (
     parse_symbols_from_library, 
     remove_symbol_from_library, 
@@ -133,7 +133,7 @@ class RemoveTab(QWidget):
         self.remove_btn.setEnabled(False)
         self.status_label.setText("")
         
-        symbols = parse_symbols_from_library(SYMBOLS_PATH)
+        symbols = parse_symbols_from_library(config.get_library().symbols)
         # Filter derived symbols
         main_symbols = [sym for sym in symbols if not sym["name"].endswith("_0_1")]
         
@@ -197,13 +197,13 @@ class RemoveTab(QWidget):
         # We need the parent window for the dialog, relying on self as parent
         dlg = ConfirmRemoveDialog(sym, self)
         if dlg.exec_() == QDialog.Accepted:
-            ok = remove_symbol_from_library(SYMBOLS_PATH, sym["name"])
+            ok = remove_symbol_from_library(config.get_library().symbols, sym["name"])
             delete_footprint_and_model(sym)
             
             if ok:
                 error_msg = None
                 try:
-                    content = SYMBOLS_PATH.read_text(encoding="utf-8")
+                    content = config.get_library().symbols.read_text(encoding="utf-8")
                     if not content.strip().startswith("(kicad_symbol_lib") or len(content.strip()) < 30:
                         error_msg = "Symbol library file is invalid!"
                 except Exception as e:

@@ -3,14 +3,16 @@ import logging
 from pathlib import Path
 import sys
 
-from PyQt5.QtGui import QIcon
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QMainWindow, QTabWidget, QCheckBox, QApplication
+from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor
+from PyQt5.QtCore import Qt, QSize, QThread
+from PyQt5.QtWidgets import QMainWindow, QTabWidget, QApplication, QComboBox, QToolButton, QWidget, QHBoxLayout, QDialog
 
 from .tabs.add_tab import AddTab
 from .tabs.remove_tab import RemoveTab
 from .tabs.edit_tab import EditTab
 from .window_policy import install_dialog_window_policy
+from .settings_dialog import SettingsDialog
+from .. import config
 
 class ApiumLibraryManager(QMainWindow):
     """
@@ -18,37 +20,52 @@ class ApiumLibraryManager(QMainWindow):
     Acts as a container for functional tabs: Add, Remove, and Edit.
     """
 
-    def __init__(self):
+    def __init__(self, settings_store=None):
         super().__init__()
         install_dialog_window_policy()
+        self.settings_store = settings_store or config.SettingsStore()
+        try:
+            self.settings = self.settings_store.load()
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            logging.error("Could not load settings: %s", error)
+            self.settings = config.AppSettings()
+        config.set_active_library(self.settings.active_library)
         self.setWindowTitle("Apium KiCad Library Manager")
         self.resize(1050, 800)
         self.setMinimumSize(1050, 800)
 
         # Set application icon
-        icon_path = Path(__file__).parent.parent.parent / "assets" / "icon.ico"
+        icon_path = config.RESOURCE_DIR / "icons" / "icon.ico"
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
         self._create_widgets()
         
-        # Default Dark Mode
-        self.dark_mode_switch.setChecked(True)
+        self._populate_libraries()
         self._apply_theme()
+        self._refresh_library()
 
     def _create_widgets(self):
         """Initialize the tabbed interface."""
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         
-        # Dark Mode Switch
-        self.dark_mode_switch = QCheckBox("Dark Mode")
-        self.dark_mode_switch.setChecked(True)
-        self.dark_mode_switch.stateChanged.connect(self._toggle_theme)
-        
-        # Add switch to the top-right corner of the tab bar
-        self.tabs.setCornerWidget(self.dark_mode_switch, Qt.TopRightCorner)
-        
+        corner = QWidget()
+        controls = QHBoxLayout(corner)
+        controls.setContentsMargins(0, 0, 6, 0)
+        self.library_selector = QComboBox()
+        self.library_selector.setMinimumWidth(180)
+        self.library_selector.setToolTip("Active library for all operations")
+        self.library_selector.currentIndexChanged.connect(self._on_library_changed)
+        self.settings_button = QToolButton()
+        self.settings_button.setAccessibleName("Settings")
+        self.settings_button.setToolTip("Settings")
+        self.settings_button.setIconSize(QSize(24, 24))
+        self.settings_button.clicked.connect(self._open_settings)
+        controls.addWidget(self.library_selector)
+        controls.addWidget(self.settings_button)
+        self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
+
         # Instantiate Tabs
         self.add_tab = AddTab()
         self.remove_tab = RemoveTab()
@@ -72,11 +89,9 @@ class ApiumLibraryManager(QMainWindow):
              # Auto-load the new part
              self.edit_tab.auto_load_part(part_id)
 
-    def _toggle_theme(self):
-        self._apply_theme()
-
     def _apply_theme(self):
-        is_dark = self.dark_mode_switch.isChecked()
+        self._set_settings_icon()
+        is_dark = self.settings.dark_mode
         app = QApplication.instance()
         if not app:
             return
@@ -262,12 +277,94 @@ class ApiumLibraryManager(QMainWindow):
             style = style.replace("FONT_FAMILY_PLACEHOLDER", font_family)
             app.setStyleSheet(style)
 
+    def _set_settings_icon(self):
+        from PyQt5.QtSvg import QSvgRenderer
+        source = config.RESOURCE_DIR / "icons" / "settings.svg"
+        # SVG currentColor is replaced for reliable contrast in both themes.
+        if source.exists():
+            color = "#e0e0e0" if self.settings.dark_mode else "#222222"
+            svg = source.read_bytes().replace(b"currentColor", color.encode())
+            pixmap = QPixmap(32, 32)
+            pixmap.fill(Qt.transparent)
+            painter = QPainter(pixmap)
+            QSvgRenderer(svg).render(painter)
+            painter.end()
+            self.settings_button.setIcon(QIcon(pixmap))
+
+    def _populate_libraries(self):
+        self.library_selector.blockSignals(True)
+        self.library_selector.clear()
+        for library in self.settings.libraries:
+            self.library_selector.addItem(library.name, str(library.root))
+        active = self.settings.active_library
+        index = self.library_selector.findData(str(active.root)) if active else -1
+        self.library_selector.setCurrentIndex(index)
+        self.library_selector.blockSignals(False)
+
+    def _busy(self):
+        for tab in (self.add_tab, self.edit_tab, self.remove_tab):
+            if getattr(tab, "_library_operation_active", False): return True
+            if any(isinstance(value, QThread) and value.isRunning() for value in vars(tab).values()):
+                return True
+        return False
+
+    def _on_library_changed(self, index):
+        if index < 0: return
+        if self._busy():
+            self._populate_libraries()
+            self.statusBar().showMessage("Wait for the current operation before switching libraries.")
+            return
+        previous = self.settings.active_root
+        self.settings.active_root = self.library_selector.itemData(index)
+        try:
+            self.settings_store.save(self.settings)
+        except (OSError, ValueError) as error:
+            self.settings.active_root = previous
+            self._populate_libraries()
+            self.statusBar().showMessage(str(error))
+            return
+        config.set_active_library(self.settings.active_library)
+        self._refresh_library()
+
+    def _open_settings(self):
+        if self._busy():
+            self.statusBar().showMessage("Wait for the current operation before changing settings.")
+            return
+        dialog = SettingsDialog(self.settings, self)
+        if dialog.exec_() == QDialog.Accepted:
+            try:
+                self.settings_store.save(dialog.result_settings)
+            except (OSError, ValueError) as error:
+                self.statusBar().showMessage("Could not save settings: " + str(error))
+                return
+            self.settings = dialog.result_settings
+            config.set_active_library(self.settings.active_library)
+            self._populate_libraries()
+            self._apply_theme()
+            self._refresh_library()
+
+    def _refresh_library(self):
+        library = self.settings.active_library
+        usable = False
+        if library:
+            try:
+                library.validate()
+                usable = True
+            except (OSError, ValueError) as error:
+                self.statusBar().showMessage(str(error))
+        for index in range(self.tabs.count()):
+            self.tabs.setTabEnabled(index, usable)
+            self.tabs.widget(index).setEnabled(usable)
+        if not usable:
+            if not library: self.statusBar().showMessage("Open Settings to add a library folder.")
+            return
+        self.add_tab._clear_all_fields()
+        self.edit_tab.search_components()
+        self.remove_tab.search_components()
+        self.statusBar().showMessage("Active library: " + str(library.root))
+
     def _on_tab_changed(self, idx):
-        """Handle tab switching events."""
+        if self.settings.active_library is None: return
         current_widget = self.tabs.widget(idx)
-        
-        # Auto-refresh lists when switching to Remove or Edit tabs
-        if isinstance(current_widget, RemoveTab):
-            current_widget.search_components()
-        elif isinstance(current_widget, EditTab):
+        if isinstance(current_widget, (RemoveTab, EditTab)):
             current_widget.search_components()

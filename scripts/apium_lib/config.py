@@ -1,23 +1,178 @@
-
+"""Persistent application preferences and operation-scoped library paths."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, field
+import json
+import os
 from pathlib import Path
+import re
+import tempfile
+import sys
 
-# Base paths
-# Assuming this file is in scripts/apium_lib/config.py
-# REPO_ROOT is scripts/../.. -> apium-kicad-library
-REPO_ROOT = Path(__file__).parent.parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RESOURCE_DIR = (Path(sys._MEIPASS) / "resource") if getattr(sys, "frozen", False) else REPO_ROOT / "resource"
+if not RESOURCE_DIR.is_dir(): RESOURCE_DIR = Path(sys.prefix) / "share" / "apium_library_manager"
+TEMP_DIR = Path(tempfile.gettempdir()) / "apium_library_manager"
 
 
-# Library paths
-SYMBOLS_DIR = REPO_ROOT / "symbols"
-FOOTPRINTS_DIR = REPO_ROOT / "footprints"
-MODELS_DIR = REPO_ROOT / "3dmodels"
-TEMP_DIR = REPO_ROOT / "~tmp"
+@dataclass(frozen=True)
+class LibraryPaths:
+    name: str
+    root: Path
+    symbols: Path
+    footprints: Path
+    models: Path
+    model_variable: str
 
-# File paths
-SYMBOLS_PATH = SYMBOLS_DIR / "Apium.kicad_sym"
-FOOTPRINTS_PATH = FOOTPRINTS_DIR / "Apium.pretty"
-MODELS_PATH = MODELS_DIR
+    @classmethod
+    def discover(cls, folder, name=None):
+        root = Path(folder).expanduser().resolve()
+        symbols = sorted(root.glob("symbols/*.kicad_sym")) + sorted(root.glob("*.kicad_sym"))
+        footprints = sorted(root.glob("footprints/*.pretty")) + sorted(root.glob("*.pretty"))
+        if len(symbols) != 1 or len(footprints) != 1:
+            raise ValueError("Choose a library folder containing exactly one .kicad_sym file and one .pretty folder (directly or in symbols/ and footprints/).")
+        alias = symbols[0].stem
+        variable = re.sub(r"[^A-Z0-9_]", "_", alias.upper()) + "_LIB"
+        return cls(name or alias, root, symbols[0], footprints[0], root / "3dmodels", variable)
 
-# Library names
-SYMBOL_LIB_NAME = "Apium"
-FOOTPRINT_LIB_NAME = "Apium"
+    def validate(self):
+        if not self.name.strip():
+            raise ValueError("Each library needs a name.")
+        if not self.root.is_dir() or not self.symbols.is_file() or not self.footprints.is_dir():
+            raise ValueError(f"Library '{self.name}' has missing paths.")
+        if self.symbols.suffix != ".kicad_sym" or self.footprints.suffix != ".pretty":
+            raise ValueError("Select a .kicad_sym file and a .pretty folder.")
+        for path in (self.symbols, self.footprints, self.models):
+            if not path.resolve().is_relative_to(self.root.resolve()):
+                raise ValueError("Library assets must be inside their library folder.")
+        if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", self.model_variable):
+            raise ValueError("KiCad path variables must contain uppercase letters, digits or underscores.")
+        content = self.symbols.read_text(encoding="utf-8")
+        if not content.lstrip().startswith("(kicad_symbol_lib"):
+            raise ValueError(f"'{self.symbols.name}' is not a KiCad symbol library.")
+
+    @property
+    def symbol_name(self):
+        return self.symbols.stem
+
+    @property
+    def footprint_name(self):
+        return self.footprints.stem
+
+    def model_reference(self, filename):
+        relative = (self.models / filename).relative_to(self.root).as_posix()
+        return "${" + self.model_variable + "}/" + relative
+
+    def to_dict(self):
+        return {key: str(value) for key, value in asdict(self).items()}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(data["name"], *(Path(data[key]).expanduser().resolve() for key in ("root", "symbols", "footprints", "models")), data["model_variable"])
+
+
+@dataclass
+class AppSettings:
+    language: str = "English"
+    dark_mode: bool = True
+    libraries: list = field(default_factory=list)
+    active_root: str = ""
+
+    @property
+    def active_library(self):
+        return next((library for library in self.libraries if str(library.root) == self.active_root), self.libraries[0] if self.libraries else None)
+
+    def validate(self):
+        if self.language != "English":
+            raise ValueError("English is currently the only supported language.")
+        roots, names = set(), set()
+        for library in self.libraries:
+            library.validate()
+            root = os.path.normcase(str(library.root))
+            if root in roots or library.name.casefold() in names:
+                raise ValueError("Library names and folders must be unique.")
+            roots.add(root)
+            names.add(library.name.casefold())
+        if self.libraries and self.active_root not in {str(lib.root) for lib in self.libraries}:
+            self.active_root = str(self.libraries[0].root)
+
+
+class SettingsStore:
+    def __init__(self, path=None):
+        if path is None:
+            override = os.environ.get("APIUM_MANAGER_CONFIG")
+            if override:
+                path = Path(override)
+            else:
+                base = Path(os.environ.get("APPDATA", Path.home() / ".config"))
+                path = base / "ApiumLibraryManager" / "settings.json"
+        self.path = Path(path)
+
+    def load(self):
+        if not self.path.exists():
+            settings = AppSettings()
+            # Conventional sibling checkout; no absolute installation paths saved in code.
+            sibling = REPO_ROOT.parent / "apium-kicad-library"
+            if sibling.is_dir():
+                try:
+                    library = LibraryPaths.discover(sibling)
+                    settings.libraries = [library]
+                    settings.active_root = str(library.root)
+                except ValueError:
+                    pass
+            return settings
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        settings = AppSettings(
+            language=data.get("language", "English"), dark_mode=bool(data.get("dark_mode", True)),
+            libraries=[LibraryPaths.from_dict(item) for item in data.get("libraries", [])],
+            active_root=data.get("active_root", ""),
+        )
+        if settings.language != "English": settings.language = "English"
+        return settings
+
+    def save(self, settings):
+        settings.validate()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"version": 1, "language": settings.language, "dark_mode": settings.dark_mode,
+                   "active_root": settings.active_root, "libraries": [lib.to_dict() for lib in settings.libraries]}
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as stream:
+                json.dump(payload, stream, indent=2)
+                temporary = Path(stream.name)
+            os.replace(temporary, self.path)
+        finally:
+            if temporary is not None and temporary.exists(): temporary.unlink()
+
+
+_selected = None
+_operation_library = ContextVar("apium_operation_library", default=None)
+
+def set_active_library(library):
+    global _selected
+    _selected = library
+
+
+def get_library():
+    library = _operation_library.get() or _selected
+    if library is None:
+        raise ValueError("Select a library in Settings before using library operations.")
+    return library
+
+
+@contextmanager
+def library_scope(library):
+    token = _operation_library.set(library)
+    try:
+        yield library
+    finally:
+        _operation_library.reset(token)
+
+
+def library_worker(method):
+    from functools import wraps
+    @wraps(method)
+    def run(self, *args, **kwargs):
+        with library_scope(self.library):
+            return method(self, *args, **kwargs)
+    return run

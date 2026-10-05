@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QScrollArea, QFrame, QGroupBox, QGridLayout
 )
 
-from ...config import SYMBOLS_PATH
+from ... import config
 from ...library_ops import parse_symbols_from_library
 from ..utils import ClickableLabel
 from ..dialogs import ReferenceSelectionDialog, UnitKeypadDialog
@@ -223,65 +223,9 @@ class AddTab(QWidget):
 
     # ... (skipping to _on_search_complete for icon fix)
 
-    def _on_search_complete(self, lcsc: str, part_info: dict, validation_result: dict):
-        self._show_progress(False)
-        self.current_lcsc = lcsc
-        self._set_controls_enabled(True)
-
-        # Validation Message
-        if validation_result:
-            if not validation_result.get("valid", True):
-                warning = validation_result.get("warning", "Unknown footprint issue")
-                self.validation_label.setText(f"<span style='color:red;'>⚠ {warning}<br>You may want to look for an alternative part.</span>")
-            else:
-                self.validation_label.setText(f"<span style='color:green;'>✓ Footprint Pads OK</span>")
-        else:
-            self.validation_label.setText("")
-
-        # Formatting Info (unchanged logic, just context)
-        # ...
-
-        # Ensure links open
-        self.info_label.setOpenExternalLinks(True)
-        
-        if part_info.get("mpn"):
-             self.value_entry.setText(part_info["mpn"])
-             mfr = part_info.get("manufacturer", "")
-             status_text = f"✓ Part found: {part_info['mpn']}"
-             if mfr: status_text += f" ({mfr})"
-             self._set_status(status_text, "success")
-        else:
-             self.value_entry.setText(lcsc)
-             self._set_status(f"✓ Part found: {lcsc}", "success")
-             
-        # Enable Value editing
-        self.value_entry.setEnabled(True)
-        self.value_clear_btn.setEnabled(True)
-        self._update_button_states()
 
     # ... (skipping to _on_add_complete)
 
-    def _on_add_complete(self, success: bool, result_msg: str):
-        self._show_progress(False)
-        
-        if not success and result_msg == "CONFIRM_PATCH":
-            self._handle_patch_confirmation()
-            return
-            
-        if success:
-            self._set_status(f"Successfully added: {result_msg}", "success")
-            self._clear_all_fields()
-        else:
-            self._set_status(f"Failed to add part: {result_msg}", "error")
-        self._set_controls_enabled(True)
-        self._update_button_states()
-
-        if enabled:
-            self._update_button_states()
-        else:
-            self.search_btn.setEnabled(False)
-            self.add_btn.setEnabled(False)
-            self.add_edit_btn.setEnabled(False)
 
     def _setup_connections(self):
         self.jlcpcb_entry.textChanged.connect(lambda: self._on_input_change("jlcpcb"))
@@ -382,27 +326,6 @@ class AddTab(QWidget):
     def _show_progress(self, show: bool = True):
         return self.progress.show() if show else self.progress.hide()
 
-    def _set_controls_enabled(self, enabled: bool):
-        for field_name, (entry, clear_btn) in self.entries.items():
-            if field_name == "value":
-                # Value enabled only if we have a result and controls are globally enabled
-                should_enable = enabled and bool(self.current_lcsc)
-                entry.setEnabled(should_enable)
-                clear_btn.setEnabled(should_enable)
-                continue
-
-            if enabled and self.active_field and field_name != self.active_field:
-                entry.setEnabled(False)
-            else:
-                entry.setEnabled(enabled)
-            clear_btn.setEnabled(enabled)
-            
-        if enabled:
-            self._update_button_states()
-        else:
-            self.search_btn.setEnabled(False)
-            self.add_btn.setEnabled(False)
-            self.add_edit_btn.setEnabled(False)
 
     def _get_search_input(self) -> Optional[str]:
         for k in ["jlcpcb", "mfr", "link"]:
@@ -421,7 +344,7 @@ class AddTab(QWidget):
         
         # Check for duplicates before fetching
         try:
-            symbols = parse_symbols_from_library(SYMBOLS_PATH)
+            symbols = parse_symbols_from_library(config.get_library().symbols)
             existing_lcsc = {s.get("lcsc") for s in symbols if s.get("lcsc")}
             existing_mpn = {s.get("mpn") for s in symbols if s.get("mpn")}
             
@@ -631,14 +554,6 @@ class AddTab(QWidget):
         self._set_status(f"Search failed: {error_msg}", "error")
         self.info_label.setText("")
 
-    def _update_button_states(self):
-        has_input = any(self.entries[k][0].text().strip() for k in ["jlcpcb", "mfr", "link"])
-        # Enable search if we have input and haven't found a result yet
-        self.search_btn.setEnabled(has_input and self.current_lcsc is None)
-        # Enable Add if we have a resolved LCSC number
-        can_add = bool(self.current_lcsc)
-        self.add_btn.setEnabled(can_add)
-        self.add_edit_btn.setEnabled(can_add)
 
     # ... (other methods unchanged)
 
@@ -649,7 +564,7 @@ class AddTab(QWidget):
         self._edit_requested = edit
         
         # Check for duplicates
-        symbols = parse_symbols_from_library(SYMBOLS_PATH)
+        symbols = parse_symbols_from_library(config.get_library().symbols)
         existing_lcsc = {s.get("lcsc") for s in symbols if s.get("lcsc")}
         existing_mpn = {s.get("mpn") for s in symbols if s.get("mpn")}
         
@@ -813,53 +728,6 @@ class AddTab(QWidget):
             self.ref_group.setEnabled(has_part)
 
 
-    def _show_manual_import_dialog(self):
-        from ..dialogs import ManualImportDialog
-        from ...library_ops import import_manual_part
-        from pathlib import Path
-        
-        dlg = ManualImportDialog(self)
-        if dlg.exec_():
-            data = dlg.get_data()
-            
-            # Show progress
-            self._set_controls_enabled(False)
-            self._set_status("Importing manual part...", "info")
-            self._show_progress(True)
-            self.progress.setRange(0, 0) # Indeterminate
-            
-            # Run in main thread for simplicity (or can use worker if needed)
-            # Since copy ops are fast, main thread is likely OK for now.
-            # But let's process events to show UI update
-            from PyQt5.QtWidgets import QApplication
-            QApplication.processEvents()
-            
-            try:
-                sym_path = Path(data["symbol"])
-                fp_path = Path(data["footprint"])
-                model_path = Path(data["model"]) if data["model"] else None
-                
-                # Generate ID (MPN safe)
-                part_id = data["metadata"]["MPN"]
-                # Sanitize ID
-                import re
-                part_id = re.sub(r"[^\w\-]", "_", part_id)
-                
-                success = import_manual_part(
-                    sym_path, fp_path, model_path, part_id, data["metadata"]
-                )
-                
-                if success:
-                    self._set_status(f"Successfully manually imported: {part_id}", "success")
-                    self.component_added.emit(part_id, False)
-                else:
-                    self._set_status(f"Failed to import {part_id}", "error")
-                    
-            except Exception as e:
-                self._set_status(f"Error during import: {e}", "error")
-                
-            self._show_progress(False)
-            self._set_controls_enabled(True)
 
     def _show_manual_import_dialog(self):
         from ..dialogs import ManualImportDialog
@@ -880,8 +748,10 @@ class AddTab(QWidget):
             # Since copy ops are fast, main thread is likely OK for now.
             # But let's process events to show UI update
             from PyQt5.QtWidgets import QApplication
+            library = config.get_library()
+            self._library_operation_active = True
             QApplication.processEvents()
-            
+
             try:
                 sym_path = Path(data["symbol"])
                 fp_path = Path(data["footprint"])
@@ -893,9 +763,10 @@ class AddTab(QWidget):
                 import re
                 part_id = re.sub(r"[^\w\-]", "_", part_id)
                 
-                success = import_manual_part(
-                    sym_path, fp_path, model_path, part_id, data["metadata"]
-                )
+                with config.library_scope(library):
+                    success = import_manual_part(
+                        sym_path, fp_path, model_path, part_id, data["metadata"]
+                    )
                 
                 if success:
                     self._set_status(f"Successfully manually imported: {part_id}", "success")
@@ -906,5 +777,6 @@ class AddTab(QWidget):
             except Exception as e:
                 self._set_status(f"Error during import: {e}", "error")
                 
+            self._library_operation_active = False
             self._show_progress(False)
             self._set_controls_enabled(True)
