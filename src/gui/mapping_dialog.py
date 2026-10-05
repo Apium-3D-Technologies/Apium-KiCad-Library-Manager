@@ -39,8 +39,8 @@ class PadMappingDialog(QDialog):
     def __init__(self, symbol_body: str, footprint_path: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr('Edit Pads/Pins'))
-        self.resize(1400, 700)
-        self.setMinimumSize(1400, 700)
+        self.resize(1050, 800)
+        self.setMinimumSize(1050, 800)
         
         self.symbol_body = symbol_body
         self.footprint_path = footprint_path

@@ -46,8 +46,8 @@ class SettingsDialog(QDialog):
         self.settings = settings
         self.result_settings = None
         self.setWindowTitle(tr('Settings'))
-        self.resize(1100, 500)
-        self.setMinimumSize(1100, 500)
+        self.resize(1050, 800)
+        self.setMinimumSize(1050, 800)
         layout = QVBoxLayout(self)
         preferences = QGroupBox(tr('Preferences'))
         form = QFormLayout(preferences)

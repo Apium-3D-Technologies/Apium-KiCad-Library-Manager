@@ -82,7 +82,7 @@ class WindowSizingTests(unittest.TestCase):
             footprint = Path(directory) / "Example.kicad_mod"
             footprint.write_text('(footprint "Example")', encoding="utf-8")
             window = PadMappingDialog('(symbol "Example")', str(footprint))
-            self.check_resizing(window, QSize(1400, 700))
+            self.check_resizing(window, QSize(1050, 800))
 
     def test_main_window_and_tab_content_expand(self):
         window = ApiumLibraryManager()
