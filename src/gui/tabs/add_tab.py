@@ -4,7 +4,6 @@ from apium_lib.localization import display_name, tr
 from typing import Optional
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QProgressBar, QMessageBox, 
@@ -51,11 +50,6 @@ class AddTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         
-        title_font = QFont("Century Gothic", 12)
-        title_font.setBold(True)
-        title_label = QLabel(tr('Add a Component'))
-        title_label.setFont(title_font)
-        layout.addWidget(title_label)
 
         # JLC No. / LCSC
         jlcpcb_layout = QHBoxLayout()

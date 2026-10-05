@@ -6,7 +6,7 @@ import sys
 
 from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor
 from PyQt5.QtCore import Qt, QSize, QThread
-from PyQt5.QtWidgets import QMainWindow, QTabWidget, QApplication, QComboBox, QToolButton, QWidget, QHBoxLayout, QDialog
+from PyQt5.QtWidgets import QMainWindow, QTabWidget, QApplication, QComboBox, QToolButton, QWidget, QHBoxLayout, QDialog, QLabel, QMessageBox
 
 from .tabs.add_tab import AddTab
 from .tabs.remove_tab import RemoveTab
@@ -14,6 +14,44 @@ from .tabs.edit_tab import EditTab
 from .window_policy import install_dialog_window_policy
 from .settings_dialog import SettingsDialog
 from .. import config
+
+class GitToolButton(QToolButton):
+    """Use neutral icons at rest and the SVG's original colors on hover."""
+    def set_source_icon(self, path):
+        source = QIcon(str(path))
+        self.original_icon = QIcon()
+        self.neutral_icon = QIcon()
+        for size in (16,24,32,48,64):
+            original = source.pixmap(size,size)
+            neutral = QPixmap(original)
+            painter = QPainter(neutral)
+            painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+            painter.fillRect(neutral.rect(),QColor("#909090"))
+            painter.end()
+            for mode in (QIcon.Normal,QIcon.Active,QIcon.Disabled):
+                self.original_icon.addPixmap(original,mode)
+                self.neutral_icon.addPixmap(neutral,mode)
+        self.setIcon(self.neutral_icon)
+
+    def enterEvent(self,event):
+        if hasattr(self,"original_icon"):
+            self.setIcon(self.original_icon)
+        super().enterEvent(event)
+
+    def leaveEvent(self,event):
+        if hasattr(self,"neutral_icon"):
+            self.setIcon(self.neutral_icon)
+        super().leaveEvent(event)
+
+class HeaderControls(QWidget):
+    """Fill the space beside the native tabs and keep library controls right."""
+    def __init__(self, tabs):
+        super().__init__(tabs)
+        self.tabs = tabs
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        return QSize(max(hint.width(),self.tabs.width()-self.tabs.tabBar().sizeHint().width()-8),hint.height())
 
 class ApiumLibraryManager(QMainWindow):
     """
@@ -46,6 +84,9 @@ class ApiumLibraryManager(QMainWindow):
         self._populate_libraries()
         self._apply_theme()
         self._refresh_library()
+        from .git_controller import GitController
+        self.git_controller = GitController(self)
+        self.git_controller.update_controls()
 
     def _create_widgets(self):
         """Initialize the tabbed interface."""
@@ -56,7 +97,7 @@ class ApiumLibraryManager(QMainWindow):
         self.tabs.tabBar().setFont(tab_font)
         self.setCentralWidget(self.tabs)
         
-        corner = QWidget()
+        corner = HeaderControls(self.tabs)
         controls = QHBoxLayout(corner)
         controls.setContentsMargins(0, 0, 6, 0)
         self.library_selector = QComboBox()
@@ -68,9 +109,33 @@ class ApiumLibraryManager(QMainWindow):
         self.settings_button.setToolTip(tr('Settings'))
         self.settings_button.setIconSize(QSize(24, 24))
         self.settings_button.clicked.connect(self._open_settings)
+        self.top_bar = corner
+        self.git_status = QLabel()
+        self.git_status.setWordWrap(True)
+        self.git_status.hide()
+        for name, label, icon, action in (
+            ("pull_button", "Pull updates", "pull_changes.svg", self._pull_git),
+            ("push_button", "Push changes", "push_changes.svg", self._push_git),
+            ("conflict_button", "Resolve pending update", "conflict.svg", self._resolve_git),
+            ("cancel_git_button", "Cancel network operation", "pause.svg", self._cancel_git),
+        ):
+            button = GitToolButton()
+            button.setText(tr(label))
+            button.setAccessibleName(tr(label))
+            button.setToolTip(tr(label))
+            icon_path = config.RESOURCE_DIR / "icons" / icon
+            if icon_path.is_file():
+                button.set_source_icon(icon_path)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.clicked.connect(action)
+            controls.addWidget(button)
+            # Controller uses a visibility handle for toolbar and header buttons.
+            button.toolbar_action = button
+            setattr(self, name, button)
+        controls.addStretch(1)
         controls.addWidget(self.library_selector)
         controls.addWidget(self.settings_button)
-        self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
+        self.tabs.setCornerWidget(corner,Qt.TopRightCorner)
 
         # Instantiate Tabs
         self.add_tab = AddTab()
@@ -87,7 +152,22 @@ class ApiumLibraryManager(QMainWindow):
         # Connect Signals
         self.add_tab.component_added.connect(self._handle_component_added)
 
+    def _pull_git(self):
+        self.git_controller.enqueue(self.settings.active_library, False)
+
+    def _push_git(self):
+        self.git_controller.enqueue(self.settings.active_library, True)
+
+    def _resolve_git(self):
+        self.git_controller.resolve()
+
+    def _cancel_git(self):
+        if self.git_controller.task:
+            self.git_controller.task.requestInterruption()
+
     def _handle_component_added(self, part_id: str, edit_requested: bool):
+        if hasattr(self, "git_controller"):
+            self.git_controller.local_changed()
         """Handle component added event from Add Tab."""
         if edit_requested:
              # Switch to Edit Tab (Index 2)
@@ -308,6 +388,8 @@ class ApiumLibraryManager(QMainWindow):
         self.library_selector.blockSignals(False)
 
     def _busy(self):
+        if hasattr(self, "git_controller") and self.git_controller.task:
+            return True
         for tab in (self.add_tab, self.edit_tab, self.remove_tab):
             if getattr(tab, "_library_operation_active", False): return True
             if any(isinstance(value, QThread) and value.isRunning() for value in vars(tab).values()):
@@ -319,6 +401,9 @@ class ApiumLibraryManager(QMainWindow):
         if self._busy():
             self._populate_libraries()
             self.statusBar().showMessage(tr('Wait for the current operation before switching libraries.'))
+            return
+        if not self._confirm_draft():
+            self._populate_libraries()
             return
         previous = self.settings.active_root
         self.settings.active_root = self.library_selector.itemData(index)
@@ -332,9 +417,14 @@ class ApiumLibraryManager(QMainWindow):
         config.set_active_library(self.settings.active_library)
         self._refresh_library()
 
+        if hasattr(self,"git_controller"):
+            self.git_controller.update_controls()
+
     def _open_settings(self):
         if self._busy():
             self.statusBar().showMessage(tr('Wait for the current operation before changing settings.'))
+            return
+        if not self._confirm_draft():
             return
         dialog = SettingsDialog(self.settings, self)
         if dialog.exec_() == QDialog.Accepted:
@@ -351,6 +441,7 @@ class ApiumLibraryManager(QMainWindow):
             self._populate_libraries()
             self._apply_theme()
             self._refresh_library()
+            self.git_controller.settings_changed()
 
     def _change_language(self):
         """Rebuild idle tabs so every static label uses the selected language."""
@@ -387,5 +478,32 @@ class ApiumLibraryManager(QMainWindow):
     def _on_tab_changed(self, idx):
         if self.settings.active_library is None: return
         current_widget = self.tabs.widget(idx)
+        if current_widget is self.edit_tab and hasattr(self,"git_controller") and self.git_controller.form_open():
+            return
         if isinstance(current_widget, (RemoveTab, EditTab)):
             current_widget.search_components()
+
+    def _confirm_draft(self):
+        if not hasattr(self,"git_controller") or not self.git_controller.form_open():
+            return True
+        result = QMessageBox.question(self,tr('Unsaved changes'),tr('Save or discard your part changes before continuing.'),QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,QMessageBox.Cancel)
+        if result == QMessageBox.Cancel:
+            return False
+        if result == QMessageBox.Save:
+            self.edit_tab._save_changes()
+            return not self.git_controller.form_open()
+        self.edit_tab._clear_form()
+        self.edit_tab.list_widget.setCurrentItem(None)
+        return True
+
+    def closeEvent(self, event):
+        if self._busy():
+            self.statusBar().showMessage(tr('Wait for the current operation before closing.'))
+            event.ignore()
+            return
+        if not self._confirm_draft():
+            event.ignore()
+            return
+        if hasattr(self, "git_controller"):
+            self.git_controller.stop()
+        super().closeEvent(event)

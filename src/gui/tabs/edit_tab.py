@@ -6,7 +6,6 @@ from typing import Optional
 # from collections import Counter # Now handled in helpers
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
@@ -18,7 +17,7 @@ from PyQt5.QtWidgets import (
 from ... import config
 from ...library_ops import (
     parse_symbols_from_library, 
-    update_symbol_properties,
+    update_symbol_properties, save_part,
     get_3d_model_transform,
     update_3d_model_transform,
     update_symbol_and_footprint_pins,
@@ -57,11 +56,6 @@ class EditTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         
-        title_font = QFont("Century Gothic", 12)
-        title_font.setBold(True)
-        title_label = QLabel(tr('Edit Component Properties'))
-        title_label.setFont(title_font)
-        layout.addWidget(title_label)
 
         # Search Area
         self.search_field = QLineEdit()
@@ -96,7 +90,9 @@ class EditTab(QWidget):
         
         # Editor Form
         self.editor_container = QWidget()
+        self.editor_container.setStyleSheet("QPushButton { padding: 3px 8px; } QLineEdit, QComboBox, QDoubleSpinBox { padding: 2px 4px; }")
         self.form_layout = QFormLayout(self.editor_container)
+        self.form_layout.setVerticalSpacing(4)
         self.form_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         self.form_layout.setRowWrapPolicy(QFormLayout.WrapLongRows)
         
@@ -216,9 +212,9 @@ class EditTab(QWidget):
         
         # Geometry Reference Row
         geo_layout = QGridLayout()
-        self.btn_ref_sym = QPushButton(tr('Change Symbol'))
-        self.btn_ref_fp = QPushButton(tr('Change Footprint'))
-        self.btn_ref_3d = QPushButton(tr('Change 3D Model'))
+        self.btn_ref_sym = QPushButton(tr('Symbol'))
+        self.btn_ref_fp = QPushButton(tr('Footprint'))
+        self.btn_ref_3d = QPushButton(tr('3D Model'))
         
         self.btn_ref_sym.setToolTip(tr('Update Symbol geometry from another LCSC part'))
         self.btn_ref_fp.setToolTip(tr('Update Footprint geometry from another LCSC part'))
@@ -231,6 +227,8 @@ class EditTab(QWidget):
         
         for btn in [self.btn_ref_sym, self.btn_ref_fp, self.btn_ref_3d, self.btn_jlc_rot]:
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            btn.setStyleSheet("padding: 3px 5px;")
+        geo_layout.setHorizontalSpacing(4)
         
         self.btn_ref_sym.setEnabled(False)
         self.btn_ref_fp.setEnabled(False)
@@ -238,8 +236,8 @@ class EditTab(QWidget):
         
         geo_layout.addWidget(self.btn_ref_sym, 0, 0)
         geo_layout.addWidget(self.btn_ref_fp, 0, 1)
-        geo_layout.addWidget(self.btn_ref_3d, 1, 0)
-        geo_layout.addWidget(self.btn_jlc_rot, 1, 1)
+        geo_layout.addWidget(self.btn_ref_3d, 0, 2)
+        geo_layout.addWidget(self.btn_jlc_rot, 0, 3)
         
         self._jlc_rotation_value = 0
         
@@ -254,7 +252,7 @@ class EditTab(QWidget):
         # Description (Moved here per request)
         self.edit_desc = QTextEdit()
         self.edit_desc.setPlaceholderText("")
-        self.edit_desc.setFixedHeight(80) 
+        self.edit_desc.setFixedHeight(64)
         self.edit_desc.setToolTip(tr('Functional description of the component'))
         desc_label = QLabel(tr('Description:'))
         desc_label.setStyleSheet("font-weight: bold;")
@@ -263,6 +261,7 @@ class EditTab(QWidget):
         # 3D Transform Group
         self.transform_group = QGroupBox(tr('3D Model Transform'))
         t_layout = QFormLayout(self.transform_group)
+        t_layout.setVerticalSpacing(4)
         t_layout.setRowWrapPolicy(QFormLayout.WrapLongRows)
         
         # Unit Conversion Tools (Moved to top per request)
@@ -453,6 +452,8 @@ class EditTab(QWidget):
     def _on_geometry_update_finished(self, success, message, item):
         self.editor_container.setEnabled(True)
         if success:
+            if hasattr(self.window(), "git_controller"):
+                self.window().git_controller.local_changed()
             self.status_label.setText(tr('Success: {p0}', p0=message))
             QMessageBox.information(self, tr('Success'), message)
             
@@ -608,11 +609,17 @@ class EditTab(QWidget):
 
     def _on_select_component(self, current, previous):
         self._clear_form()
+        self._form_base = None
         self.save_btn.setEnabled(False)
         if not current:
             return
         sym = current.data(Qt.UserRole)
         props = sym.get("properties", {})
+        self._form_footprint = props.get("Footprint", "")
+        try:
+            self._form_base = self._editor_fingerprint()
+        except (ValueError, OSError):
+            pass
         
         self.edit_mpn.setText(sym.get("mpn", "")) 
         
@@ -692,6 +699,18 @@ class EditTab(QWidget):
         self.btn_ref_sym.setEnabled(True)
         self.btn_ref_fp.setEnabled(True)
         self.btn_ref_3d.setEnabled(True)
+        self._form_saved_values = self.form_values()
+
+    def _editor_fingerprint(self, library=None, footprint_name=None):
+        """Guard editor inputs without reading unrelated assets or models."""
+        from ...library_transactions import file_hash
+        library = library or config.get_library()
+        name = self._form_footprint if footprint_name is None else footprint_name
+        path = library.footprints/(name.split(":",1)[-1]+".kicad_mod") if name else None
+        footprint = path if path and path.is_file() else None
+        return (str(library.root), file_hash(library.symbols),
+                str(footprint) if footprint else None,
+                file_hash(footprint) if footprint else None)
 
     def _fetch_part_data(self, target_field: str):
         """Generic method to fetch specific part data from LCSC API."""
@@ -807,6 +826,19 @@ class EditTab(QWidget):
             s.setSuffix(suffix)
             s.blockSignals(False)
 
+    def form_values(self):
+        from PyQt5.QtWidgets import QLineEdit, QComboBox
+        names = ("edit_mpn", "edit_jlc", "edit_ref", "edit_value", "edit_footprint",
+                 "edit_package", "edit_datasheet", "edit_mfr", "edit_desc", "edit_odoo")
+        values = []
+        for name in names:
+            widget = getattr(self, name)
+            values.append(widget.text() if isinstance(widget, QLineEdit) else
+                          widget.currentData() if isinstance(widget, QComboBox) else widget.toPlainText())
+        values.extend(spin.value() for spin in (*self.off_spins, *self.rot_spins))
+        values.extend((self.unit_mode, getattr(self, "current_search_value", ""), self._jlc_rotation_value))
+        return tuple(values)
+
     def _save_changes(self):
         item = self.list_widget.currentItem()
         if not item:
@@ -835,35 +867,42 @@ class EditTab(QWidget):
         if hasattr(self, "current_search_value") and self.current_search_value:
              new_props["Search"] = self.current_search_value
         
-        # 1. Update Symbol
-        ok = update_symbol_properties(config.get_library().symbols, sym_name, new_props)
-        if not ok:
-            QMessageBox.critical(self, tr('Error'), tr('Failed to update symbol properties.'))
+        scale = 25.4 if self.unit_mode == "inch" else 1.0
+        transform = {"x": self.off_spins[0].value() * scale,
+                     "y": self.off_spins[1].value() * scale,
+                     "z": self.off_spins[2].value() * scale,
+                     "rot_x": self.rot_spins[0].value(),
+                     "rot_y": self.rot_spins[1].value(),
+                     "rot_z": self.rot_spins[2].value()}
+        try:
+            if getattr(self, "_form_base", None) != self._editor_fingerprint():
+                raise RuntimeError(tr("Library changed; reload the part before saving."))
+            from ..git_dialogs import OperationDialog
+            library = config.get_library()
+            baseline, old_footprint = self._form_base, self._form_footprint
+            def operation():
+                with config.library_scope(library):
+                    if baseline != self._editor_fingerprint(library,old_footprint):
+                        raise RuntimeError(tr("Library changed; reload the part before saving."))
+                    if not save_part(sym_name, new_props, transform):
+                        raise RuntimeError(tr("Failed to save part; previous files were preserved."))
+                    return True
+            self._library_operation_active = True
+            try:
+                dialog = OperationDialog(tr("Save Changes"),operation,self)
+                dialog.cancel.hide()
+                dialog.exec_()
+                if not dialog.successful:
+                    return
+            finally:
+                self._library_operation_active = False
+            self._form_footprint = new_props["Footprint"]
+            self._form_base = self._editor_fingerprint()
+            self.status_label.setText(tr('Saved successfully.'))
+        except Exception as error:
+            QMessageBox.critical(self, tr('Error'), tr(str(error)))
             return
 
-        # 2. Update 3D Transform
-        footprint = new_props["Footprint"]
-        if footprint:
-            # Ensure we send MM to backend.
-            # If in Inch mode, convert inputs back to MM.
-            scale = 25.4 if self.unit_mode == "inch" else 1.0
-            
-            transform = {
-                "x": self.off_spins[0].value() * scale,
-                "y": self.off_spins[1].value() * scale,
-                "z": self.off_spins[2].value() * scale,
-                "rot_x": self.rot_spins[0].value(),
-                "rot_y": self.rot_spins[1].value(),
-                "rot_z": self.rot_spins[2].value(),
-            }
-            ok_fp = update_3d_model_transform(footprint, transform)
-            if not ok_fp:
-                self.status_label.setText(tr('Symbol updated, but failed to update 3D transform (footprint not found?)'))
-            else:
-                self.status_label.setText(tr('Saved successfully.'))
-        else:
-             self.status_label.setText(tr('Saved symbol properties.'))
-             
         # Update List Item Data to reflect changes immediately
         # Update UserRole data so subsequent saves/edits are correct without reload
         sym_data.update({"properties": new_props})
@@ -892,6 +931,9 @@ class EditTab(QWidget):
         self.list_widget.setItemWidget(item, new_widget)
         item.setSizeHint(new_widget.sizeHint())
         self.list_widget.setItemWidget(item, new_widget)
+        self._form_saved_values = self.form_values()
+        if hasattr(self.window(), "git_controller"):
+            self.window().git_controller.local_changed()
 
     def _show_search_editor(self):
         """Open dialog to edit Search terms manually."""
@@ -951,7 +993,7 @@ class EditTab(QWidget):
             _, name_changes, pin_number_changes, pad_number_changes, mode_changes = dlg.get_mapping_results()
 
             if pin_number_changes or name_changes or pad_number_changes or mode_changes:
-                if update_symbol_and_footprint_pins(
+                if self._save_pin_mapping(
                     config.get_library().symbols,
                     sym_data["name"],
                     fp_path,
@@ -974,3 +1016,17 @@ class EditTab(QWidget):
                     QMessageBox.critical(self, tr('Error'), tr('Failed to update symbol pins and footprint pads.'))
             else:
                  self.status_label.setText(tr('No changes made.'))
+
+    def _save_pin_mapping(self, *args):
+        try:
+            if self._form_base != self._editor_fingerprint():
+                raise RuntimeError(tr("Library changed; reload the part before saving."))
+            success = update_symbol_and_footprint_pins(*args)
+            if success:
+                self._form_base = self._editor_fingerprint()
+                if hasattr(self.window(), "git_controller"):
+                    self.window().git_controller.local_changed()
+            return success
+        except Exception as error:
+            self.status_label.setText(tr(str(error)))
+            return False

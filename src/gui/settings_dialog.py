@@ -45,6 +45,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.result_settings = None
+        self.git_settings = {str(library.root): library.git for library in settings.libraries}
         self.setWindowTitle(tr('Settings'))
         self.resize(1050, 800)
         self.setMinimumSize(1050, 800)
@@ -83,6 +84,12 @@ class SettingsDialog(QDialog):
         remove.clicked.connect(self.remove_selected)
         actions.addWidget(add)
         actions.addWidget(remove)
+        git_settings = QPushButton(tr('Library Git Settings'))
+        git_settings.clicked.connect(self.edit_git_settings)
+        actions.addWidget(git_settings)
+        clone = QPushButton(tr('Download library via Git'))
+        clone.clicked.connect(self.clone_library)
+        actions.addWidget(clone)
         actions.addStretch()
         layout.addLayout(actions)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -94,6 +101,7 @@ class SettingsDialog(QDialog):
         self.theme_label.setText(tr('Dark mode') if checked else tr('Light mode'))
 
     def add_library(self, library):
+        self.git_settings[str(library.root)] = library.git
         row = self.table.rowCount()
         self.table.insertRow(row)
         values = (library.name, library.root, library.symbols, library.footprints, library.models, library.model_variable)
@@ -114,11 +122,31 @@ class SettingsDialog(QDialog):
         for row in sorted({index.row() for index in self.table.selectedIndexes()}, reverse=True):
             self.table.removeRow(row)
 
+    def edit_git_settings(self):
+        from .git_dialogs import LibraryGitDialog
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        try:
+            library = self.read_settings().libraries[row]
+            dialog = LibraryGitDialog(library, self)
+            if dialog.exec_() == QDialog.Accepted:
+                self.git_settings[str(dialog.result_library.root)] = dialog.result_library.git
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, tr('Invalid Settings'), str(error))
+
+    def clone_library(self):
+        from .git_dialogs import CloneDialog
+        dialog = CloneDialog(self)
+        if dialog.exec_() == QDialog.Accepted:
+            self.add_library(dialog.result_library)
+
     def read_settings(self):
         libraries = []
         for row in range(self.table.rowCount()):
             values = [self.table.item(row, col).text().strip() for col in range(self.table.columnCount())]
-            libraries.append(config.LibraryPaths(values[0], *(Path(value).expanduser().resolve() for value in values[1:5]), values[5]))
+            root = str(Path(values[1]).expanduser().resolve())
+            libraries.append(config.LibraryPaths(values[0], *(Path(value).expanduser().resolve() for value in values[1:5]), values[5], self.git_settings.get(root, config.GitSettings())))
         settings = config.AppSettings(self.language.currentData(), self.theme_switch.isChecked(), libraries, self.settings.active_root)
         settings.validate()
         return settings

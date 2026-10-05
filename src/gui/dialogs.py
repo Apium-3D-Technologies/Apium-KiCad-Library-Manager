@@ -27,6 +27,8 @@ class ConfirmRemoveDialog(QDialog):
         layout.addWidget(prop_label)
         
         for k, v in symbol["properties"].items():
+            if k == "ApiumPartId":
+                continue
             layout.addWidget(QLabel(f'{display_name(k)}: {display_property_value(k, v)}'))
             
         layout.addItem(QSpacerItem(20, 20, QSizePolicy.Minimum, QSizePolicy.Expanding))

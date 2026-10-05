@@ -2,7 +2,6 @@ from apium_lib.localization import display_name, display_property_value, tr
 
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
@@ -13,7 +12,7 @@ from ... import config
 from ...library_ops import (
     parse_symbols_from_library, 
     remove_symbol_from_library, 
-    delete_footprint_and_model
+    delete_footprint_and_model, remove_part
 )
 from ..dialogs import ConfirmRemoveDialog
 
@@ -30,11 +29,6 @@ class RemoveTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         
-        title_font = QFont("Century Gothic", 12)
-        title_font.setBold(True)
-        title_label = QLabel(tr('Remove Component'))
-        title_label.setFont(title_font)
-        layout.addWidget(title_label)
 
         # Search Controls
         self.search_field = QLineEdit()
@@ -184,6 +178,8 @@ class RemoveTab(QWidget):
         details += tr("<span style='font-weight:bold;'>LCSC:</span> {p0}<br>", p0=sym.get('lcsc', ''))
         details += tr("<br><span style='font-weight:bold;'>Properties:</span><br>")
         for k, v in sym.get("properties", {}).items():
+            if k == "ApiumPartId":
+                continue
             details += "<span style='font-weight:bold;'>{p0}:</span> {p1}<br>".format(p0=display_name(k), p1=display_property_value(k, v))
         self.details_label.setText(details)
         self.remove_btn.setEnabled(True)
@@ -198,10 +194,15 @@ class RemoveTab(QWidget):
         # We need the parent window for the dialog, relying on self as parent
         dlg = ConfirmRemoveDialog(sym, self)
         if dlg.exec_() == QDialog.Accepted:
-            ok = remove_symbol_from_library(config.get_library().symbols, sym["name"])
-            delete_footprint_and_model(sym)
+            try:
+                ok = remove_part(sym)
+            except Exception as error:
+                self.status_label.setText(tr(str(error)))
+                return
             
             if ok:
+                if hasattr(self.window(), "git_controller"):
+                    self.window().git_controller.local_changed()
                 error_msg = None
                 try:
                     content = config.get_library().symbols.read_text(encoding="utf-8")
