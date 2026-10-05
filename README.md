@@ -1,6 +1,8 @@
 # Apium KiCad Library Manager
 Is a standalone GUI for managing KiCad libraries in a [JLC Parts](https://jlcpcb.com/parts) or [LCSC](https://www.lcsc.com/) based workflow. It is designed to maintain libraries as shared git-repositories across multiple users and aims to make adding components as easy as entering their `LCSC` number.
 
+![](docs/assets/apium_kicad_library_manager.gif)
+
 ### Setup and run
 [Python 3.10](https://www.python.org/downloads/) or newer is required.
 
