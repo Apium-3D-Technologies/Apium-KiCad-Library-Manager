@@ -9,7 +9,7 @@ import re
 import tempfile
 import sys
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_DIR = (Path(sys._MEIPASS) / "resource") if getattr(sys, "frozen", False) else REPO_ROOT / "resource"
 if not RESOURCE_DIR.is_dir(): RESOURCE_DIR = Path(sys.prefix) / "share" / "apium_library_manager"
 TEMP_DIR = Path(tempfile.gettempdir()) / "apium_library_manager"

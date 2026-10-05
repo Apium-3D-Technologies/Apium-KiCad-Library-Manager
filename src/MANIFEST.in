@@ -1,0 +1,11 @@
+include requirements.txt
+include .gitattributes
+include .gitignore
+include src/build.spec
+include src/setup.cfg
+include src/MANIFEST.in
+recursive-include scripts *.ps1 *.sh
+recursive-include src/tests *.py
+recursive-include resource *
+recursive-include docs *.md *.json
+global-exclude *.pyc *.pyo

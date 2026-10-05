@@ -5,7 +5,6 @@ import tempfile
 import unittest
 import json
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from apium_lib.easyeda_importer import download_component, FootprintWriter, SymbolWriter
 from apium_lib.svg_geometry import svg_paths
 from apium_lib.symbol_parser import SymbolParser

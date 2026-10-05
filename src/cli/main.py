@@ -15,9 +15,9 @@ def main():
         description="Add JLCPCB/LCSC components to the Apium KiCad library",
         epilog="""
 Examples:
-    python add_part_cli.py C25804
-    python add_part_cli.py C25804 C12345 C67890
-    python add_part_cli.py https://jlcpcb.com/partdetail/C25804
+    apium-add-part C25804
+    apium-add-part C25804 C12345 C67890
+    apium-add-part https://jlcpcb.com/partdetail/C25804
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

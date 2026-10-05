@@ -1,11 +1,37 @@
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-scripts/venv/
-~tmp/
-build/
-dist/
-*.egg-info/
-*.bak
-.pytest_cache/
+# Inverted allow list: ignore everything unless explicitly allowed.
+*
+!*/
+
+# Repository configuration and documentation.
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE*
+!/pyproject.toml
+!/requirements.txt
+!/docs/**
+
+# Application, command line, build tooling and regression tests.
+!/src/**/*.py
+!/src/build.spec
+!/src/setup.cfg
+!/src/MANIFEST.in
+!/scripts/setup.ps1
+!/scripts/setup.sh
+!/scripts/build.ps1
+!/scripts/build.sh
+
+# Icons and other application resources live here exclusively.
+!/resource/**
+
+# Keep generated files excluded even within allowed source directories.
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+**/*.bak
+/.venv/
+/venv/
+/build/
+/dist/
+/.pytest_cache/
+/~tmp/

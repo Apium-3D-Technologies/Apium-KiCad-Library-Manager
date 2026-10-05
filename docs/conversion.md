@@ -1,6 +1,6 @@
 # Native conversion implementation
 
-The manager's conversion code is in `scripts/apium_lib/easyeda_importer.py` and `svg_geometry.py`. It uses Python's standard-library HTTP and JSON support and emits KiCad S-expressions directly. No external converter is installed, imported, or bundled.
+The manager's conversion code is in `src/easyeda_importer.py` and `svg_geometry.py`. It uses Python's standard-library HTTP and JSON support and emits KiCad S-expressions directly. No external converter is installed, imported, or bundled.
 
 The EasyEDA Standard field layout, product/component lookup sequence and STEP endpoint were studied in the former JLC2KiCad reference checkout, revision `88efd564a45a38db62be7d439458fb49138b0d7e`. That project was originally authored by TousstNicolas and is MIT-licensed. This is an acknowledgement of the reference implementation; the new modules are implemented and maintained in this manager repository rather than copied as a vendored converter package.
 

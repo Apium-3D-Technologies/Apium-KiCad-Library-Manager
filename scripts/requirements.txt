@@ -1,2 +1,0 @@
-# Runtime dependency; conversion and HTTP use the standard library.
-PyQt5>=5.15.0

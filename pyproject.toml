@@ -1,6 +1,7 @@
 [build-system]
 requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.build_meta"
+build-backend = "build_backend"
+backend-path = ["src"]
 
 [project]
 name = "apium-kicad-library-manager"
@@ -14,14 +15,17 @@ dependencies = ["PyQt5>=5.15.0"]
 build = ["pyinstaller>=6", "build>=1"]
 
 [project.gui-scripts]
-apium-library-manager = "apium_lib.app:main"
+apium-library-manager = "apium_lib.gui.app:main"
 
 [project.scripts]
-apium-add-part = "apium_lib.cli:main"
+apium-add-part = "apium_lib.cli.main:main"
 
-[tool.setuptools.packages.find]
-where = ["scripts"]
-include = ["apium_lib*"]
+[tool.setuptools]
+packages = ["apium_lib", "apium_lib.gui", "apium_lib.gui.tabs", "apium_lib.cli"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+apium_lib = "src"
 
 [tool.setuptools.data-files]
 "share/apium_library_manager/icons" = ["resource/icons/icon.ico", "resource/icons/settings.svg"]

@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtGui import QFontDatabase, QFont
 from apium_lib import config
@@ -15,7 +14,7 @@ from apium_lib.library_ops import copy_manual_footprint, update_symbol_propertie
 from apium_lib.gui.main_window import ApiumLibraryManager
 from apium_lib.gui.settings_dialog import SettingsDialog
 from apium_lib.gui.workers import AddPartWorker
-from apium_lib import cli
+from apium_lib.cli import main as cli
 
 
 def make_library(base, name):
