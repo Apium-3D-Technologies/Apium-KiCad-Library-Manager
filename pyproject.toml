@@ -28,5 +28,5 @@ include-package-data = false
 apium_lib = "src"
 
 [tool.setuptools.data-files]
-"share/apium_library_manager/icons" = ["resource/icons/icon.ico", "resource/icons/settings.svg"]
+"share/apium_library_manager/icons" = ["resource/icons/icon.ico", "resource/icons/*.svg"]
 "share/apium_library_manager/localization" = ["resource/localization/*.json", "resource/localization/*.qm", "resource/localization/LICENSE.qt"]
