@@ -17,6 +17,26 @@ TEMP_DIR = Path(tempfile.gettempdir()) / "apium_library_manager"
 
 
 @dataclass(frozen=True)
+class GitSettings:
+    enabled: bool = False
+    remote: str = "origin"
+    branch: str = ""
+    author_name: str = ""
+    author_email: str = ""
+    sync_mode: str = "automatic"
+    paused: bool = False
+    executable: str = "git"
+
+    def validate(self):
+        if self.sync_mode not in ("automatic", "manual"):
+            raise ValueError("Invalid synchronization mode")
+        if self.enabled and (not self.author_name.strip() or not self.author_email.strip()):
+            raise ValueError("Git author name and email are required")
+        if any("\n" in value or "\r" in value for value in (self.author_name, self.author_email)):
+            raise ValueError("Invalid Git identity")
+
+
+@dataclass(frozen=True)
 class LibraryPaths:
     name: str
     root: Path
@@ -24,6 +44,7 @@ class LibraryPaths:
     footprints: Path
     models: Path
     model_variable: str
+    git: GitSettings = field(default_factory=GitSettings)
 
     @classmethod
     def discover(cls, folder, name=None):
@@ -37,6 +58,7 @@ class LibraryPaths:
         return cls(name or alias, root, symbols[0], footprints[0], root / "3dmodels", variable)
 
     def validate(self):
+        self.git.validate()
         if not self.name.strip():
             raise ValueError(tr('Each library needs a name.'))
         if not self.root.is_dir() or not self.symbols.is_file() or not self.footprints.is_dir():
@@ -65,11 +87,11 @@ class LibraryPaths:
         return "${" + self.model_variable + "}/" + relative
 
     def to_dict(self):
-        return {key: str(value) for key, value in asdict(self).items()}
+        return {key: asdict(self.git) if key == "git" else str(value) for key, value in self.__dict__.items()}
 
     @classmethod
     def from_dict(cls, data):
-        return cls(data["name"], *(Path(data[key]).expanduser().resolve() for key in ("root", "symbols", "footprints", "models")), data["model_variable"])
+        return cls(data["name"], *(Path(data[key]).expanduser().resolve() for key in ("root", "symbols", "footprints", "models")), data["model_variable"], GitSettings(**data.get("git", {})))
 
 
 @dataclass
@@ -134,7 +156,7 @@ class SettingsStore:
     def save(self, settings):
         settings.validate()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"version": 1, "language": settings.language, "dark_mode": settings.dark_mode,
+        payload = {"version": 2, "language": settings.language, "dark_mode": settings.dark_mode,
                    "active_root": settings.active_root, "libraries": [lib.to_dict() for lib in settings.libraries]}
         temporary = None
         try:
