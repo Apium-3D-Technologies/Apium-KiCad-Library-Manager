@@ -13,6 +13,7 @@
 
 # Application, command line, build tooling and regression tests.
 !/src/**/*.py
+!/src/tests/fixtures/pin_mode_examples.kicad_sym
 !/src/build.spec
 !/src/setup.cfg
 !/src/MANIFEST.in
