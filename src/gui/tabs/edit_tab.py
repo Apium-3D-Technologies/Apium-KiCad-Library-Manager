@@ -24,6 +24,8 @@ from ...library_ops import (
 )
 from ...lcsc_api import fetch_part_info, fetch_jlcpcb_status
 from ..mapping_dialog import PadMappingDialog
+from ..pin_mode_dialog import PinModeMatchingDialog
+from ...pin_modes import symbol_snapshot
 from ..dialogs import GeometryReferenceDialog
 from ..workers import UpdateGeometryWorker
 from ...utils import extract_lcsc_number
@@ -136,7 +138,14 @@ class EditTab(QWidget):
         self.remap_btn.setMinimumWidth(120)
         self.remap_btn.setEnabled(False)
         
-        fp_widget = create_row_widget(self.edit_footprint, self.remap_btn)
+        pin_actions = QWidget()
+        pin_actions_layout = QVBoxLayout(pin_actions)
+        pin_actions_layout.setContentsMargins(0, 0, 0, 0)
+        pin_actions_layout.addWidget(self.remap_btn)
+        self.pin_mode_btn = QPushButton(tr('Pin Mode Matching'))
+        self.pin_mode_btn.setEnabled(False)
+        pin_actions_layout.addWidget(self.pin_mode_btn)
+        fp_widget = create_row_widget(self.edit_footprint, pin_actions)
 
         self.edit_package = QLineEdit()
         self.edit_package.setToolTip(tr('Physical package case code (e.g. 0603, SOIC-8)'))
@@ -355,6 +364,27 @@ class EditTab(QWidget):
         if self.list_widget.count() > 0:
             self.list_widget.setCurrentRow(0)
 
+    def load_exact_part(self, symbol_name):
+        """Load the imported symbol by identity without a fuzzy first-result fallback."""
+        from ..result_widget import SearchResultWidget
+        records = parse_symbols_from_library(config.get_library().symbols)
+        symbol = next((r for r in records if r['name'] == symbol_name), None)
+        self.list_widget.clear()
+        self._clear_form()
+        self.search_field.setText(symbol_name)
+        if symbol is None:
+            self.status_label.setText(tr('Imported symbol could not be found in its library.'))
+            return False
+        item = QListWidgetItem()
+        widget = SearchResultWidget(symbol.get('mpn') or symbol_name, symbol.get('lcsc', ''), item, self.list_widget,
+                                    jlc_status=symbol['properties'].get('JLC-Avbl', 'Unknown'))
+        item.setSizeHint(widget.sizeHint())
+        item.setData(Qt.UserRole, symbol)
+        self.list_widget.addItem(item)
+        self.list_widget.setItemWidget(item, widget)
+        self.list_widget.setCurrentItem(item)
+        return True
+
     def _setup_connections(self):
         self._setup_search_connections()
         self.search_btn.clicked.connect(self.search_components)
@@ -372,6 +402,7 @@ class EditTab(QWidget):
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
         self.remap_btn.clicked.connect(self._show_remapping_dialog)
+        self.pin_mode_btn.clicked.connect(self._show_pin_mode_dialog)
         self.search_clear_btn.clicked.connect(self.search_field.clear)
         self.search_unit_btn.clicked.connect(self._show_search_unit_dialog)
         
@@ -588,6 +619,7 @@ class EditTab(QWidget):
         self.add_unit_btn.setEnabled(False)
         self.fetch_mfr_btn.setEnabled(False)
         self.remap_btn.setEnabled(False)
+        self.pin_mode_btn.setEnabled(False)
         self.btn_use_mm.setEnabled(False)
         self.btn_use_inch.setEnabled(False)
         
@@ -689,6 +721,7 @@ class EditTab(QWidget):
         self.fetch_pkg_btn.setEnabled(True)
         self.fetch_ds_btn.setEnabled(True)
         self.remap_btn.setEnabled(True)
+        self.pin_mode_btn.setEnabled(True)
         self.btn_use_mm.setEnabled(self.unit_mode == "inch")
         self.btn_use_inch.setEnabled(self.unit_mode == "mm")
         
@@ -960,6 +993,31 @@ class EditTab(QWidget):
             self.current_search_value = text
             self.save_btn.setEnabled(True)
             self.status_label.setText(tr('Search terms updated (Click Save to commit).'))
+
+    def _show_pin_mode_dialog(self):
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        library = config.get_library()
+        try:
+            if self._form_base != self._editor_fingerprint(library):
+                raise ValueError(tr('Library changed; reload the part before saving.'))
+            snapshot = symbol_snapshot(library.symbols.read_bytes(), item.data(Qt.UserRole)['name'])
+            dialog = PinModeMatchingDialog(snapshot, library, self)
+            self._library_operation_active = True
+            try:
+                dialog.exec_()
+            finally:
+                self._library_operation_active = False
+            if dialog.saved:
+                updated = next(r for r in parse_symbols_from_library(library.symbols) if r['name'] == snapshot.name)
+                item.setData(Qt.UserRole, updated)
+                self._form_base = self._editor_fingerprint(library)
+                self.status_label.setText(tr('Pin modes saved.'))
+                if hasattr(self.window(), 'git_controller'):
+                    self.window().git_controller.local_changed()
+        except Exception as error:
+            QMessageBox.warning(self, tr('Could not save pin modes'), tr(str(error)))
 
     def _show_remapping_dialog(self):
         item = self.list_widget.currentItem()

@@ -13,6 +13,8 @@ from .tabs.remove_tab import RemoveTab
 from .tabs.edit_tab import EditTab
 from .window_policy import install_dialog_window_policy
 from .settings_dialog import SettingsDialog
+from .pin_mode_dialog import PinModeMatchingDialog
+from ..pin_modes import symbol_snapshot
 from .. import config
 
 class GitToolButton(QToolButton):
@@ -166,14 +168,31 @@ class ApiumLibraryManager(QMainWindow):
             self.git_controller.task.requestInterruption()
 
     def _handle_component_added(self, part_id: str, edit_requested: bool):
-        if hasattr(self, "git_controller"):
-            self.git_controller.local_changed()
         """Handle component added event from Add Tab."""
-        if edit_requested:
-             # Switch to Edit Tab (Index 2)
-             self.tabs.setCurrentWidget(self.edit_tab)
-             # Auto-load the new part
-             self.edit_tab.auto_load_part(part_id)
+        if not edit_requested:
+            if hasattr(self, 'git_controller'):
+                self.git_controller.local_changed()
+            return
+        library = getattr(self.add_tab, 'completed_add_library', None) or self.settings.active_library
+        if library is None:
+            return
+        # Protect the modal review from periodic Git synchronization as well as UI switches.
+        self.add_tab._library_operation_active = True
+        try:
+            try:
+                snapshot = symbol_snapshot(library.symbols.read_bytes(), part_id)
+                if snapshot.inherited or any(p.mode == 'unspecified' for p in snapshot.pins):
+                    dialog = PinModeMatchingDialog(snapshot, library, self)
+                    dialog.exec_()
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, tr('Pin Mode Matching'), tr(str(error)))
+            self.tabs.setCurrentWidget(self.edit_tab)
+            if config.get_library().root == library.root:
+                self.edit_tab.load_exact_part(part_id)
+        finally:
+            self.add_tab._library_operation_active = False
+        if hasattr(self, 'git_controller'):
+            self.git_controller.local_changed()
 
     def _apply_theme(self):
         self._set_settings_icon()

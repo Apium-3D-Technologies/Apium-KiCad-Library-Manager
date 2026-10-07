@@ -600,6 +600,7 @@ class AddTab(QWidget):
             
         if success:
             self._set_status(tr('Successfully added: {p0}', p0=result_msg), 'success')
+            self.completed_add_library = self.worker.library
             
             # Emit signal for Main Window to handle
             self.component_added.emit(result_msg, self._edit_requested)
