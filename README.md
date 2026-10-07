@@ -70,6 +70,10 @@ In Edit, **Edit Pads/Pins** provides the editable columns **Pin Number | Pin Nam
 
 Windows and dialogs can be resized and maximized. Their original start sizes are minimum sizes.
 
+**Pin Mode Matching** opens after **Add & Edit** when the imported symbol has an `unspecified` pin, or from the button below **Edit Pads/Pins**. Review the zoomable symbol preview, choose a component category and inspect clickable recommendations with explanations and source links. Exact datasheet profiles take precedence over category and name rules. Ambiguous pins retain `unspecified` until you choose a mode. Existing types and manual decisions are protected from automatic changes.
+
+**Help** explains all twelve types. **Copy LLM Prompt** copies an English research prompt containing the exact component metadata and actual pin entries. **Reset** restores the types present when the dialog opened. **Save** writes exactly one selected type per pin occurrence, even if some pins remain unresolved. Closing the dialog discards its pending changes; the completed import remains saved. Metadata drafts in the Edit tab are preserved. See [matching rules and profile maintenance](docs/pin-mode-matching.md).
+
 
 ### Tests and packaging
 ```bash
