@@ -946,6 +946,20 @@ def _updated_footprint_pad_content(
     return content
 
 
+def update_symbol_pin_modes(library, symbol_name, changes, expected_hash):
+    """Save one type per pin occurrence under the captured library's transaction lock."""
+    from .library_transactions import LibraryTransaction
+    from .pin_modes import apply_mode_changes
+    with LibraryTransaction(library, "fix: Define symbol pin modes", include_models=False,
+                            normalize_ids=False) as transaction:
+        path = transaction.staged.symbols
+        content = path.read_bytes()
+        updated = apply_mode_changes(content, symbol_name, changes, expected_hash)
+        if updated != content:
+            path.write_bytes(updated)
+    return True
+
+
 def update_symbol_pins(lib_path: Path, symbol_name: str, pin_mapping: Dict[str, str], name_mapping: Dict[str, str] = None) -> bool:
     """
     Update symbol pin numbers and/or names.

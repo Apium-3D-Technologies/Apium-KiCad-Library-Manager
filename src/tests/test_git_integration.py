@@ -19,6 +19,8 @@ from apium_lib.library_ops import update_symbol_properties, save_part, remove_pa
 from apium_lib.semantic_merge import merge_file
 from apium_lib.sexpr import parse, set_properties, ensure_part_ids, symbol_records
 from apium_lib.sync_service import SyncCoordinator
+from apium_lib.pin_modes import symbol_snapshot
+from apium_lib.library_ops import update_symbol_pin_modes
 
 SYMBOL = '(kicad_symbol_lib (version 20251024) (generator "test")\n (symbol "R" (property "Value" "10k") (property "MPN" "ABC") (property "Footprint" "Test:R") (future_field "preserved") (symbol "R_1_1" (pin passive line (at 0 0 0) (length 2.54) (name "A") (number "1")))))'
 FOOTPRINT = '(footprint "R" (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))'
@@ -63,6 +65,17 @@ class GitIntegrationTests(unittest.TestCase):
     def edit(self,library,values):
         with config.library_scope(library):
             self.assertTrue(update_symbol_properties(library.symbols,"R",values))
+
+    def test_pin_mode_commit_changes_only_type_atom(self):
+        library = self.configure()
+        original = library.symbols.read_bytes()
+        snapshot = symbol_snapshot(original, "R")
+        head = self.backend.head(library.root)
+        with patch("apium_lib.library_transactions.ensure_part_ids", side_effect=AssertionError("unexpected ID normalization")):
+            update_symbol_pin_modes(library, "R", {snapshot.pins[0].identity: "input"}, snapshot.file_hash)
+        self.assertEqual(library.symbols.read_bytes(), original.replace(b"(pin passive line", b"(pin input line"))
+        self.assertNotEqual(self.backend.head(library.root), head)
+        self.assertFalse(self.backend.run(library.root, "status", "--porcelain").text)
 
     def test_legacy_settings_keep_git_disabled(self):
         data = self.local.to_dict()

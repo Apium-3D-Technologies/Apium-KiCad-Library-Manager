@@ -188,9 +188,10 @@ def validate_assets(library, baseline=None, model_root=None):
 
 
 class LibraryTransaction:
-    def __init__(self, library, message, expected=None, include_models=True):
+    def __init__(self, library, message, expected=None, include_models=True, normalize_ids=True):
         self.library, self.message, self.expected = library, message, expected
         self.include_models = include_models
+        self.normalize_ids = normalize_ids
         self.directory = state_dir(library)
         self.journal = self.directory / "transaction.json"
         self.operation_id = str(uuid.uuid4())
@@ -251,7 +252,7 @@ class LibraryTransaction:
                                     changes.append((node.start,node.end,""))
                         if changes:
                             footprint.write_text(replace_spans(text,changes),encoding="utf-8",newline="\n")
-                if self.library.git.enabled:
+                if self.library.git.enabled and self.normalize_ids:
                     path = self.staged.symbols
                     from .sexpr import set_properties
                     text = path.read_text(encoding="utf-8")
