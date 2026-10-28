@@ -128,7 +128,7 @@ class GitController(QObject):
             self.remote_errors.pop(key,None)
             self.status[key] = {"current":tr("Up to date"),"conflicts":tr("Decision needed"),"waiting":tr("Close the part editor to apply updates"),
                                 "local":tr("Local changes not yet published")}.get(result["state"],result["state"])
-            if self.active() and self.active().root == library.root and result["state"] not in ("conflicts","waiting") and self.allow_install:
+            if self.active() and self.active().root == library.root and result["state"] not in ("conflicts","waiting") and self.allow_install and result.get('changed', True):
                 self.window._refresh_library()
             if self.manual and result["state"] == "current" and self.running_publish:
                 self.status[key] = tr("Push completed successfully.")

@@ -121,6 +121,7 @@ class LibraryGitDialog(QDialog):
             for key, widget in (('name',self.name),('email',self.email),('branch',self.branch),('url',self.url)):
                 if not widget.text():
                     widget.setText(values.get(key,''))
+        self._original_url = self.url.text().strip()
         form.addRow(tr("Remote name:"),self.remote)
         form.addRow(tr("Remote URL:"),self.url)
         form.addRow(tr("Working branch:"),self.branch)
@@ -224,6 +225,14 @@ class LibraryGitDialog(QDialog):
             from ..library_transactions import state_dir
             if not settings.enabled and (SyncCoordinator(self.library).pending() or (state_dir(self.library)/"transaction.json").exists()):
                 raise ValueError(tr("Resolve or abort the pending synchronization before disabling Git."))
+            previous = self.library.git
+            repository_settings = replace(settings, sync_mode=previous.sync_mode,
+                                          paused=previous.paused,
+                                          check_interval_minutes=previous.check_interval_minutes)
+            if previous.enabled and repository_settings == previous and self.url.text().strip() == self._original_url:
+                self.result_library = library
+                super().accept()
+                return
             if settings.enabled:
                 url = self.url.text().strip()
                 from ..git_service import validate_remote_url

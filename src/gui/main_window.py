@@ -36,6 +36,9 @@ class GitToolButton(QToolButton):
         self.setIcon(self.neutral_icon)
 
     def set_status_color(self, color):
+        if getattr(self, '_status_color', None) == color:
+            return
+        self._status_color = color
         self.setStyleSheet("QToolButton { color: " + color + "; padding: 6px 8px; }"
                           "QToolButton:disabled { color: " + color + "; }")
 

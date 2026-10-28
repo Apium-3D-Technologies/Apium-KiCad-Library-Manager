@@ -66,23 +66,6 @@ class GitIntegrationTests(unittest.TestCase):
         with config.library_scope(library):
             self.assertTrue(update_symbol_properties(library.symbols,"R",values))
 
-    def test_delete_stages_only_the_removed_model(self):
-        self.local.models.mkdir()
-        target = self.local.models/'R.step'
-        target.write_bytes(b'model')
-        unrelated = self.local.models/'Other.step'
-        unrelated.write_bytes(b'unrelated model' * 10000)
-        footprint = self.local.footprints/'R.kicad_mod'
-        footprint.write_text(FOOTPRINT[:-1] + '(model "${'+self.local.model_variable+'}/3dmodels/R.step"))')
-        from apium_lib.library_transactions import file_hash
-        with patch('apium_lib.library_transactions.file_hash', wraps=file_hash) as hashes, \
-             patch('apium_lib.library_transactions.shutil.copy2', wraps=shutil.copy2) as copies:
-            self.assertTrue(remove_part(parse_symbols_from_library(self.local.symbols)[0]))
-        self.assertFalse(target.exists())
-        self.assertTrue(unrelated.exists())
-        self.assertNotIn(unrelated, [call.args[0] for call in hashes.call_args_list])
-        self.assertNotIn(unrelated, [call.args[0] for call in copies.call_args_list])
-
     def test_pin_mode_commit_changes_only_type_atom(self):
         library = self.configure()
         original = library.symbols.read_bytes()
@@ -354,6 +337,38 @@ class GitIntegrationTests(unittest.TestCase):
         self.local.symbols.write_text(SYMBOL[:-1] + '(symbol "Other" (property "Footprint" "Test:R")))')
         self.assertTrue(remove_part(parse_symbols_from_library(self.local.symbols)[0]))
         self.assertTrue((self.local.footprints/"R.kicad_mod").exists())
+
+    def test_delete_stages_only_the_removed_model(self):
+        self.local.models.mkdir()
+        target = self.local.models/'R.step'
+        target.write_bytes(b'model')
+        unrelated = self.local.models/'Other.step'
+        unrelated.write_bytes(b'unrelated model' * 10000)
+        footprint = self.local.footprints/'R.kicad_mod'
+        footprint.write_text(FOOTPRINT[:-1] + '(model "${'+self.local.model_variable+'}/3dmodels/R.step"))')
+        from apium_lib.library_transactions import file_hash
+        with patch('apium_lib.library_transactions.file_hash', wraps=file_hash) as hashes, \
+             patch('apium_lib.library_transactions.shutil.copy2', wraps=shutil.copy2) as copies:
+            self.assertTrue(remove_part(parse_symbols_from_library(self.local.symbols)[0]))
+        self.assertFalse(target.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertNotIn(unrelated, [call.args[0] for call in hashes.call_args_list])
+        self.assertNotIn(unrelated, [call.args[0] for call in copies.call_args_list])
+
+    def test_reconfigure_existing_ids_does_not_stage_library(self):
+        library = self.configure()
+        with patch('apium_lib.git_service.LibraryTransaction') as transaction:
+            GitService(library).configure()
+        transaction.assert_not_called()
+
+    def test_noop_sync_does_not_create_worktree_or_modify_files(self):
+        first, _, _ = self.clients()
+        coordinator = SyncCoordinator(first)
+        with patch.object(coordinator.backend, 'run', wraps=coordinator.backend.run) as run:
+            result = coordinator.sync()
+        self.assertFalse(result['changed'])
+        self.assertFalse(any(call.args[1:3] == ('worktree', 'add') for call in run.call_args_list))
+        self.assertFalse(coordinator.journal.exists())
 
     def test_conflicting_models_require_whole_file_choice(self):
         _,conflicts = merge_file(b"base",b"local",b"remote","3dmodels/part.step",("Julian","John"))

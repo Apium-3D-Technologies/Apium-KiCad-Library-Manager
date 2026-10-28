@@ -280,6 +280,17 @@ class GitGuiTests(unittest.TestCase):
         self.assertEqual(tab.list_widget.count(), 1)
         self.assertEqual(tab.list_widget.currentItem().data(Qt.UserRole)['name'], 'R')
 
+    def test_git_interval_change_does_not_reconfigure_repository(self):
+        library = replace(self.library, git=config.GitSettings(enabled=True, author_name='Test', author_email='test@example.com'))
+        dialog = LibraryGitDialog(library)
+        dialog.check_interval.setValue(23)
+        with patch('apium_lib.gui.git_dialogs.verify_ssh_host') as verify, \
+             patch('apium_lib.gui.git_dialogs.GitService.configure') as configure:
+            dialog.accept()
+        verify.assert_not_called()
+        configure.assert_not_called()
+        self.assertEqual(dialog.result_library.git.check_interval_minutes, 23)
+
     def test_removal_runs_outside_the_gui_thread(self):
         import threading
         tab = self.window.remove_tab

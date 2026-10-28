@@ -146,8 +146,13 @@ class GitService:
         self.preflight()
         if self.lfs_needed():
             self.backend.run(root, "lfs", "install", "--local")
+        text = library.symbols.read_text(encoding='utf-8')
+        updated = ensure_part_ids(text, library.symbols.relative_to(root).as_posix())
+        if updated == text:
+            return library
         with LibraryTransaction(library, "chore: Add stable part identities", include_models=False) as transaction:
             path = transaction.staged.symbols
+            # Re-read inside the lock so concurrent changes are not overwritten.
             path.write_text(ensure_part_ids(path.read_text(encoding="utf-8"), path.relative_to(transaction.staged.root).as_posix()), encoding="utf-8", newline="\n")
         return library
 

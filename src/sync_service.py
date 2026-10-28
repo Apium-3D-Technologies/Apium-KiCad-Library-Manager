@@ -76,6 +76,21 @@ class SyncCoordinator:
             base = base_result.text
             if self.backend.run(root, "rev-list", "--merges", f"{base}..{start}").text:
                 raise GitError("history", "Local merge commits require manual synchronization")
+            if pending is None and base == remote:
+                # Local history already includes the remote. No checkout, model
+                # hydration or library installation is needed for a push/no-op.
+                self.service.preflight()
+                if self.backend.head(root) != start:
+                    raise GitError('external_changes', 'Local history changed during synchronization')
+                if publish and start != remote:
+                    try:
+                        self.backend.run(root, 'push', settings.remote, f'HEAD:refs/heads/{settings.branch}', network=True, interactive=self.interactive)
+                    except GitError as error:
+                        if error.kind == 'remote_advanced' and attempt < 2:
+                            continue
+                        raise
+                ahead = 0 if publish else int(self.backend.run(root, 'rev-list', '--count', f'{remote}..HEAD').text)
+                return {'state': 'local' if ahead else 'current', 'ahead': ahead, 'conflicts': [], 'changed': False}
             candidate = self.directory / "candidate"
             self._remove_candidate(candidate)
             candidate_base = start if base == remote else remote
@@ -176,7 +191,7 @@ class SyncCoordinator:
             self.journal.unlink()
             self._remove_candidate(candidate)
             ahead = "0" if publish else self.backend.run(root,"rev-list","--count",f"{remote}..HEAD").text
-            return {"state":"current" if publish or ahead == "0" else "local", "ahead":int(ahead), "conflicts":[]}
+            return {"state":"current" if publish or ahead == "0" else "local", "ahead":int(ahead), "conflicts":[], "changed":target != start}
         raise GitError("remote_advanced","Remote kept changing; try synchronization again later")
 
     def _authors(self, base, remote, path):
