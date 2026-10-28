@@ -66,6 +66,23 @@ class GitIntegrationTests(unittest.TestCase):
         with config.library_scope(library):
             self.assertTrue(update_symbol_properties(library.symbols,"R",values))
 
+    def test_delete_stages_only_the_removed_model(self):
+        self.local.models.mkdir()
+        target = self.local.models/'R.step'
+        target.write_bytes(b'model')
+        unrelated = self.local.models/'Other.step'
+        unrelated.write_bytes(b'unrelated model' * 10000)
+        footprint = self.local.footprints/'R.kicad_mod'
+        footprint.write_text(FOOTPRINT[:-1] + '(model "${'+self.local.model_variable+'}/3dmodels/R.step"))')
+        from apium_lib.library_transactions import file_hash
+        with patch('apium_lib.library_transactions.file_hash', wraps=file_hash) as hashes, \
+             patch('apium_lib.library_transactions.shutil.copy2', wraps=shutil.copy2) as copies:
+            self.assertTrue(remove_part(parse_symbols_from_library(self.local.symbols)[0]))
+        self.assertFalse(target.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertNotIn(unrelated, [call.args[0] for call in hashes.call_args_list])
+        self.assertNotIn(unrelated, [call.args[0] for call in copies.call_args_list])
+
     def test_pin_mode_commit_changes_only_type_atom(self):
         library = self.configure()
         original = library.symbols.read_bytes()

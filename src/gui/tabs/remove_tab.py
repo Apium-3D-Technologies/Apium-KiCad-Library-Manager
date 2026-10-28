@@ -1,7 +1,7 @@
 from apium_lib.localization import display_name, display_property_value, tr
 
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
@@ -85,18 +85,28 @@ class RemoveTab(QWidget):
         self.remove_btn.clicked.connect(self._on_remove_confirm)
 
     def _setup_search_connections(self):
+        if not hasattr(self, '_search_timer'):
+            self._search_timer = QTimer(self)
+            self._search_timer.setSingleShot(True)
+            self._search_timer.setInterval(150)
+            self._search_timer.timeout.connect(self.search_components)
+        self._search_timer.stop()
         try:
             self.search_field.textChanged.disconnect()
         except Exception:
             pass
             
         if self.auto_search_switch.isChecked():
-            self.search_field.textChanged.connect(self.search_components)
+            self.search_field.textChanged.connect(self._schedule_search)
             # Enable button to allow manual refresh
             self.search_btn.setEnabled(bool(self.search_field.text().strip()))
         else:
             self.search_field.textChanged.connect(self._on_input_change)
             self.search_btn.setEnabled(bool(self.search_field.text().strip()))
+
+    def _schedule_search(self):
+        self._on_input_change()
+        self._search_timer.start()
 
     def _on_input_change(self):
         text = self.search_field.text().strip()
@@ -119,6 +129,7 @@ class RemoveTab(QWidget):
 
     def search_components(self):
         """Perform search based on input."""
+        self._search_timer.stop()
         query = self.search_field.text().strip()
         # Ensure button stays enabled if text exists
         self.search_btn.setEnabled(bool(query))
@@ -194,11 +205,23 @@ class RemoveTab(QWidget):
         # We need the parent window for the dialog, relying on self as parent
         dlg = ConfirmRemoveDialog(sym, self)
         if dlg.exec_() == QDialog.Accepted:
+            library = config.get_library()
+            def operation():
+                with config.library_scope(library):
+                    return remove_part(sym)
+            from ..git_dialogs import OperationDialog
+            self._library_operation_active = True
             try:
-                ok = remove_part(sym)
+                operation_dialog = OperationDialog(tr('Remove'), operation, self)
+                operation_dialog.exec_()
+                if not operation_dialog.successful:
+                    return
+                ok = operation_dialog.result_value
             except Exception as error:
                 self.status_label.setText(tr(str(error)))
                 return
+            finally:
+                self._library_operation_active = False
             
             if ok:
                 if hasattr(self.window(), "git_controller"):

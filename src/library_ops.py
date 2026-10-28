@@ -667,6 +667,8 @@ def delete_footprint_and_model(symbol: dict):
         if model not in used and model.startswith(prefix):
             target = library.root / model[len(prefix):]
             if target.resolve().is_relative_to(library.models.resolve()):
+                from .library_transactions import stage_model
+                stage_model(target)
                 target.unlink(missing_ok=True)
 
 
@@ -712,7 +714,7 @@ def save_part(symbol_name, properties, transform=None):
     return True
 
 
-@transactional("chore: Remove library part")
+@transactional("chore: Remove library part", lazy_models=True)
 def remove_part(symbol):
     if not remove_symbol_from_library(config.get_library().symbols, symbol["name"]):
         return False

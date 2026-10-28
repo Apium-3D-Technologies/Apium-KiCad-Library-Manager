@@ -270,6 +270,34 @@ class GitGuiTests(unittest.TestCase):
         error.assert_not_called()
         self.assertEqual(tab.status_label.text(), tr('Saved successfully.'))
 
+    def test_load_exact_part_does_not_duplicate_auto_search_results(self):
+        tab = self.window.edit_tab
+        tab.auto_search_switch.setChecked(True)
+        self.assertTrue(tab.load_exact_part('R'))
+        loop = __import__('PyQt5.QtCore', fromlist=['QEventLoop']).QEventLoop()
+        QTimer.singleShot(200, loop.quit)
+        loop.exec_()
+        self.assertEqual(tab.list_widget.count(), 1)
+        self.assertEqual(tab.list_widget.currentItem().data(Qt.UserRole)['name'], 'R')
+
+    def test_removal_runs_outside_the_gui_thread(self):
+        import threading
+        tab = self.window.remove_tab
+        tab.search_components()
+        tab.list_widget.setCurrentRow(0)
+        event = threading.Event()
+        observed = []
+        def remove(symbol):
+            observed.append((threading.get_ident(), event.wait(5)))
+            return True
+        QTimer.singleShot(20, event.set)
+        with patch('apium_lib.gui.tabs.remove_tab.ConfirmRemoveDialog.exec_', return_value=1), \
+             patch('apium_lib.gui.tabs.remove_tab.remove_part', side_effect=remove):
+            tab._on_remove_confirm()
+        self.assertEqual(len(observed), 1)
+        self.assertNotEqual(observed[0][0], threading.get_ident())
+        self.assertTrue(observed[0][1])
+
     def test_slow_git_diagnostics_leave_gui_events_running(self):
         import threading
         dialog = LibraryGitDialog(self.library)

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 # from collections import Counter # Now handled in helpers
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer, QSignalBlocker
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QLineEdit, QPushButton, QListWidget, QListWidgetItem,
@@ -389,7 +389,11 @@ class EditTab(QWidget):
         symbol = next((r for r in records if r['name'] == symbol_name), None)
         self.list_widget.clear()
         self._clear_form()
+        if hasattr(self, '_search_timer'):
+            self._search_timer.stop()
+        blocker = QSignalBlocker(self.search_field)
         self.search_field.setText(symbol_name)
+        del blocker
         if symbol is None:
             self.status_label.setText(tr('Imported symbol could not be found in its library.'))
             return False
@@ -520,18 +524,28 @@ class EditTab(QWidget):
             QMessageBox.critical(self, tr('Update Failed'), message)
 
     def _setup_search_connections(self):
+        if not hasattr(self, '_search_timer'):
+            self._search_timer = QTimer(self)
+            self._search_timer.setSingleShot(True)
+            self._search_timer.setInterval(150)
+            self._search_timer.timeout.connect(self.search_components)
+        self._search_timer.stop()
         try:
             self.search_field.textChanged.disconnect()
         except Exception:
             pass
             
         if self.auto_search_switch.isChecked():
-            self.search_field.textChanged.connect(self.search_components)
+            self.search_field.textChanged.connect(self._schedule_search)
             # Enable search button anyway to allow manual refresh
             self.search_btn.setEnabled(bool(self.search_field.text().strip()))
         else:
             self.search_field.textChanged.connect(self._on_input_change)
             self.search_btn.setEnabled(bool(self.search_field.text().strip()))
+
+    def _schedule_search(self):
+        self._on_input_change()
+        self._search_timer.start()
 
     def _on_input_change(self):
         text = self.search_field.text().strip()
@@ -564,6 +578,7 @@ class EditTab(QWidget):
 
     def search_components(self):
         """Execute search for components to edit."""
+        self._search_timer.stop()
         query = self.search_field.text().strip()
         # Enable button if there is text
         self.search_btn.setEnabled(bool(query))
