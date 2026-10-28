@@ -584,7 +584,8 @@ class AddTab(QWidget):
             patch_confirmed=patch_confirmed,
             ref_sources=ref_srcs,
             reference=user_ref,
-            jlc_status=self.part_info.get("basic") if self.part_info else None
+            jlc_status=self.part_info.get("basic") if self.part_info else None,
+            part_info=self.part_info
         )
         self.worker.finished.connect(self._on_add_complete)
         self.worker.start()

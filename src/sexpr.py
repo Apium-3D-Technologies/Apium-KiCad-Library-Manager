@@ -81,11 +81,15 @@ def set_properties(text, symbol_name, values):
 
 
 def ensure_part_ids(text, relative_path, legacy=True):
-    names = [node.value() for node in parse(text).children if node.kind == "symbol" and "ApiumPartId" not in properties(node)]
-    for name in names:
+    changes = []
+    for node in parse(text).children:
+        if node.kind != "symbol" or "ApiumPartId" in properties(node):
+            continue
+        name = node.value()
         identifier = uuid.uuid5(uuid.NAMESPACE_URL, "apium-part:" + relative_path + "\0" + name) if legacy else uuid.uuid4()
-        text = set_properties(text, name, {"ApiumPartId": str(identifier)})
-    return text
+        changes.append((node.end - 1, node.end - 1,
+                        f'\n    (property "ApiumPartId" {quoted(identifier)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))'))
+    return replace_spans(text, changes)
 
 
 def symbol_records(text):

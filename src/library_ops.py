@@ -547,7 +547,7 @@ def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) ->
     target_fp.write_text(fp_content, encoding="utf-8")
     return f"{config.get_library().footprint_name}:{new_name}"
 
-@transactional("feat: Import library part")
+@transactional("feat: Import library part", lazy_models=True)
 def import_manual_part(
     symbol_path: Path, 
     footprint_path: Path, 
@@ -571,6 +571,8 @@ def import_manual_part(
              pass
         
         target_model = config.get_library().models / f"{part_id}.step"
+        from .library_transactions import stage_model
+        stage_model(target_model)
         try:
             shutil.copy2(model_path, target_model)
         except Exception as e:
@@ -623,6 +625,8 @@ def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
         ext = model.suffix.lower()
         suffix = model.stem[len(base_name):] if model.stem.startswith(base_name + "_") else ("" if index == 0 else "_" + str(index + 1))
         target_model = target_dir / f"{new_name}{suffix}{ext}"
+        from .library_transactions import stage_model
+        stage_model(target_model)
         if target_model.exists():
             logging.info("3D model already exists: %s", target_model)
             continue

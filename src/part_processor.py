@@ -24,7 +24,7 @@ from typing import Tuple, Optional
 from .library_transactions import transactional
 
 
-@transactional("feat: Add library part")
+@transactional("feat: Add library part", lazy_models=True)
 def process_part(
     lcsc_number: str,
     temp_base: Path, 
@@ -34,7 +34,8 @@ def process_part(
     ref_footprint: str = None,
     ref_model: str = None,
     reference: str = None,
-    jlc_status: str = None
+    jlc_status: str = None,
+    part_info: dict = None
 ) -> Tuple[bool, str]:
     """
     Process a single LCSC part number: download, extract, and merge into library.
@@ -60,7 +61,7 @@ def process_part(
     try:
         # Step 1: Fetch part info from API
         logging.info(f"  Fetching part information...")
-        part_info = fetch_part_info(lcsc_number)
+        part_info = dict(part_info) if part_info is not None else fetch_part_info(lcsc_number)
         
         # Manufacturer info
         manufacturer = part_info.get("manufacturer", "")

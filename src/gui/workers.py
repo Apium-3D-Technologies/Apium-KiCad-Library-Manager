@@ -64,7 +64,7 @@ class AddPartWorker(QThread):
     finished = pyqtSignal(bool, str)
     log_message = pyqtSignal(str)
 
-    def __init__(self, lcsc_number, value_override=None, patch_confirmed=None, ref_sources=None, reference=None, jlc_status=None):
+    def __init__(self, lcsc_number, value_override=None, patch_confirmed=None, ref_sources=None, reference=None, jlc_status=None, part_info=None):
         super().__init__()
         self.library = config.get_library()
         self.lcsc_number = lcsc_number
@@ -73,6 +73,7 @@ class AddPartWorker(QThread):
         self.ref_sources = ref_sources or {}
         self.reference = reference
         self.jlc_status = jlc_status
+        self.part_info = dict(part_info) if part_info is not None else None
         self.temp_dir = Path(tempfile.mkdtemp(prefix="apium_import_"))
 
     @config.library_worker
@@ -91,7 +92,8 @@ class AddPartWorker(QThread):
                 ref_footprint=self.ref_sources.get('footprint'),
                 ref_model=self.ref_sources.get('model'),
                 reference=self.reference,
-                jlc_status=self.jlc_status
+                jlc_status=self.jlc_status,
+                part_info=self.part_info
             )
             self.finished.emit(success, message)
         except Exception as e:

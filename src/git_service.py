@@ -146,7 +146,7 @@ class GitService:
         self.preflight()
         if self.lfs_needed():
             self.backend.run(root, "lfs", "install", "--local")
-        with LibraryTransaction(library, "chore: Add stable part identities") as transaction:
+        with LibraryTransaction(library, "chore: Add stable part identities", include_models=False) as transaction:
             path = transaction.staged.symbols
             path.write_text(ensure_part_ids(path.read_text(encoding="utf-8"), path.relative_to(transaction.staged.root).as_posix()), encoding="utf-8", newline="\n")
         return library

@@ -185,6 +185,60 @@ class GitIntegrationTests(unittest.TestCase):
                 operation.staged.symbols.write_text("(invalid)")
         self.assertEqual(self.local.symbols.read_bytes(),before)
 
+    def test_import_transaction_does_not_copy_or_hash_unrelated_models(self):
+        self.local.models.mkdir()
+        model = self.local.models / 'unrelated.step'
+        model.write_bytes(b'large unchanged model')
+        from apium_lib.library_transactions import file_hash
+        original_copy = shutil.copy2
+        with patch('apium_lib.library_transactions.file_hash', wraps=file_hash) as hashes, \
+             patch('apium_lib.library_transactions.shutil.copy2', wraps=original_copy) as copies:
+            with LibraryTransaction(self.local, 'feat: Import', lazy_models=True) as transaction:
+                self.assertFalse(transaction.staged.models.exists())
+                transaction.staged.models.mkdir()
+                (transaction.staged.models / 'new.step').write_bytes(b'new model')
+                transaction.staged.symbols.write_text(set_properties(transaction.staged.symbols.read_text(), 'R', {'Value': '22k'}))
+        self.assertNotIn(model, [call.args[0] for call in hashes.call_args_list])
+        self.assertNotIn(model, [call.args[0] for call in copies.call_args_list])
+        self.assertEqual(model.read_bytes(), b'large unchanged model')
+        self.assertEqual((self.local.models/'new.step').read_bytes(), b'new model')
+        self.assertFalse((state_dir(self.local)/'backup').exists())
+
+    def test_lazy_import_preserves_existing_model_on_name_collision(self):
+        from apium_lib.library_ops import copy_3d_model
+        self.local.models.mkdir()
+        target = self.local.models / 'R.step'
+        target.write_bytes(b'original')
+        source = self.base / 'download'
+        source.mkdir()
+        (source/'R.step').write_bytes(b'replacement')
+        with LibraryTransaction(self.local, 'feat: Import', lazy_models=True):
+            self.assertTrue(copy_3d_model(source, config.get_library().models, 'R'))
+        self.assertEqual(target.read_bytes(), b'original')
+
+    def test_lazy_import_detects_external_model_edits(self):
+        self.local.models.mkdir()
+        target = self.local.models/'R.step'
+        target.write_bytes(b'original')
+        original = self.local.symbols.read_bytes()
+        with self.assertRaises(RuntimeError):
+            with LibraryTransaction(self.local, 'feat: Import', lazy_models=True) as operation:
+                operation.staged.symbols.write_text(set_properties(operation.staged.symbols.read_text(), 'R', {'Value': '22k'}))
+                target.write_bytes(b'external change')
+        self.assertEqual(self.local.symbols.read_bytes(), original)
+        self.assertEqual(target.read_bytes(), b'external change')
+
+    def test_bulk_part_ids_parse_once_and_preserve_existing_ids(self):
+        from apium_lib import sexpr
+        text = SYMBOL[:-1] + '(symbol "Other" (property "ApiumPartId" "preserved")))'
+        with patch('apium_lib.sexpr.parse', wraps=sexpr.parse) as parser:
+            updated = ensure_part_ids(text, 'symbols/Test.kicad_sym')
+        self.assertEqual(parser.call_count, 1)
+        records = {item['name']: item for item in symbol_records(updated)}
+        self.assertEqual(records['Other']['properties']['ApiumPartId'], 'preserved')
+        self.assertEqual(ensure_part_ids(updated, 'symbols/Test.kicad_sym'), updated)
+        self.assertEqual(ensure_part_ids(text, 'symbols/Test.kicad_sym'), updated)
+
     def test_commit_failure_restores_files_and_index(self):
         configured = self.configure()
         before = configured.symbols.read_bytes()

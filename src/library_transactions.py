@@ -137,10 +137,12 @@ def relocated(library, root):
 
 def validate_assets(library, baseline=None, model_root=None):
     library.validate()
-    root = parse(library.symbols.read_text(encoding="utf-8"))
+    text = library.symbols.read_text(encoding="utf-8")
+    root = parse(text)
     if root.kind != "kicad_symbol_lib":
         raise LibraryValidationError("Invalid symbol library")
-    records = symbol_records(library.symbols.read_text(encoding="utf-8"))
+    records = symbol_records(text, root)
+    symbols = {node.value(): node for node in root.children if node.kind == 'symbol'}
     names, ids = set(), set()
     for record in records:
         name, identifier = record["name"], record["properties"].get("ApiumPartId")
@@ -163,7 +165,7 @@ def validate_assets(library, baseline=None, model_root=None):
                 for child in node.children:
                     result.update(pin_numbers(child))
                 return result
-            pins = pin_numbers(parse(record["body"]))
+            pins = pin_numbers(symbols[name])
             pads = {n.value() for n in parse(path.read_text(encoding="utf-8")).children if n.kind == "pad" and n.value()}
             if pins and not pins.issubset(pads):
                 raise LibraryValidationError("Symbol pins do not match the referenced footprint pads")
@@ -178,8 +180,11 @@ def validate_assets(library, baseline=None, model_root=None):
                 reference = node.value()
                 prefix = "${" + library.model_variable + "}/"
                 if reference.startswith(prefix):
-                    reference_root = model_root or library.root
+                    reference_root = library.root
                     target = reference_root / reference[len(prefix):]
+                    if not target.exists() and model_root is not None:
+                        reference_root = model_root
+                        target = reference_root / reference[len(prefix):]
                     if not target.resolve().is_relative_to(reference_root.resolve()) or not target.is_file():
                         raise LibraryValidationError("Referenced 3D model is missing")
                     with target.open("rb") as stream:
@@ -188,10 +193,12 @@ def validate_assets(library, baseline=None, model_root=None):
 
 
 class LibraryTransaction:
-    def __init__(self, library, message, expected=None, include_models=True, normalize_ids=True):
+    def __init__(self, library, message, expected=None, include_models=True, normalize_ids=True, lazy_models=False):
         self.library, self.message, self.expected = library, message, expected
         self.include_models = include_models
         self.normalize_ids = normalize_ids
+        self.lazy_models = lazy_models and include_models
+        self.materialized_models = set()
         self.directory = state_dir(library)
         self.journal = self.directory / "transaction.json"
         self.operation_id = str(uuid.uuid4())
@@ -210,15 +217,20 @@ class LibraryTransaction:
                 self.service = GitService(self.library)
                 self.service.preflight()
                 self.head = self.service.backend.head(self.library.root)
-            self.before = asset_hashes(self.library,self.include_models)
+            self.before = self.snapshot()
             self.before_symbol = self.library.symbols.read_bytes()
             self.temp = tempfile.TemporaryDirectory(prefix="apium_transaction_")
             self.staged = relocated(self.library, Path(self.temp.name))
-            for name, source in asset_paths(self.library,self.include_models).items():
+            for name, source in asset_paths(self.library,self.include_models and not self.lazy_models).items():
                 path = self.staged.root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source,path)
-            if asset_hashes(self.staged,self.include_models) != self.before:
+            copied = asset_hashes(self.staged, self.include_models and not self.lazy_models)
+            expected = {name: self.before[name] for name in
+                        asset_paths(self.library, self.include_models and not self.lazy_models)}
+            if copied != expected:
+                raise LibraryError("Library was changed by another application")
+            if self.snapshot() != self.before:
                 raise LibraryError("Library was changed by another application")
             self.staged.footprints.mkdir(parents=True, exist_ok=True)
             self.token = _transaction.set(self)
@@ -230,6 +242,42 @@ class LibraryTransaction:
                 self.temp.cleanup()
             self.lock.__exit__()
             raise
+
+    def snapshot(self):
+        """Hash editable assets, but only stat unrelated immutable model files."""
+        result = asset_hashes(self.library, self.include_models and not self.lazy_models)
+        if self.lazy_models and self.library.models.exists():
+            for path in self.library.models.rglob("*"):
+                if not path.is_file() or path.name.endswith('.bak'):
+                    continue
+                if path.is_symlink() or not path.resolve().is_relative_to(self.library.root.resolve()):
+                    raise LibraryValidationError("Library asset escapes its folder")
+                name = path.relative_to(self.library.root).as_posix()
+                stat = path.stat()
+                result[name] = (file_hash(path) if name in self.materialized_models else
+                                f"stat:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}")
+        return result
+
+    def materialize_model(self, path):
+        """Preserve an existing target model without copying the model collection."""
+        if not self.lazy_models:
+            return
+        if not path.resolve().is_relative_to(self.staged.models.resolve()):
+            raise LibraryValidationError("Library asset escapes its folder")
+        name = path.relative_to(self.staged.root).as_posix()
+        if name in self.materialized_models:
+            return
+        if self.snapshot() != self.before:
+            raise LibraryError("Library was changed by another application")
+        source = self.library.root / name
+        if source.exists():
+            digest = file_hash(source)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, path)
+            if file_hash(path) != digest:
+                raise LibraryError("Library was changed by another application")
+            self.before[name] = digest
+        self.materialized_models.add(name)
 
     def __exit__(self, error_type, error, traceback):
         self.scope.__exit__(error_type, error, traceback)
@@ -248,7 +296,8 @@ class LibraryTransaction:
                         for node in parse(text).children:
                             if node.kind == "model" and node.value().startswith(prefix):
                                 target = self.staged.root/node.value()[len(prefix):]
-                                if target.resolve().is_relative_to(self.staged.models.resolve()) and not target.is_file():
+                                original = self.library.root / target.relative_to(self.staged.root)
+                                if target.resolve().is_relative_to(self.staged.models.resolve()) and not target.is_file() and not (self.lazy_models and original.is_file()):
                                     changes.append((node.start,node.end,""))
                         if changes:
                             footprint.write_text(replace_spans(text,changes),encoding="utf-8",newline="\n")
@@ -263,7 +312,13 @@ class LibraryTransaction:
                         elif record["name"] not in previous:
                             text = set_properties(text,record["name"],{"ApiumPartId":str(uuid.uuid4())})
                     path.write_text(ensure_part_ids(text, path.relative_to(self.staged.root).as_posix(), legacy=False), encoding="utf-8", newline="\n")
-                self.commit(asset_hashes(self.staged,self.include_models))
+                after = asset_hashes(self.staged,self.include_models)
+                if self.lazy_models:
+                    # Omitted models are unchanged, not deleted by the import.
+                    after = {**{name: value for name, value in self.before.items()
+                                if name not in self.materialized_models and
+                                (self.library.root/name).is_relative_to(self.library.models)}, **after}
+                self.commit(after)
         finally:
             self.temp.cleanup()
             self.lock.__exit__()
@@ -272,8 +327,8 @@ class LibraryTransaction:
         changed = [name for name in sorted(self.before.keys() | after.keys()) if self.before.get(name) != after.get(name)]
         if not changed:
             return
-        validate_assets(self.staged, self.before, None if self.include_models else self.library.root)
-        if asset_hashes(self.library,self.include_models) != self.before:
+        validate_assets(self.staged, self.before, self.library.root if self.lazy_models or not self.include_models else None)
+        if self.snapshot() != self.before:
             raise LibraryError("Library was changed by another application")
         if self.library.git.enabled:
             self.service.preflight()
@@ -295,7 +350,7 @@ class LibraryTransaction:
             index = self.service.backend.git_dir(self.library.root) / "index"
             if index.exists():
                 (backup / ".apium-original-index").write_bytes(index.read_bytes())
-        if asset_hashes(self.library,self.include_models) != self.before:
+        if self.snapshot() != self.before:
             raise LibraryError("Library was changed by another application")
         atomic_json(self.journal, payload)
         try:
@@ -356,6 +411,7 @@ def recover(library, assume_owned_lock=False):
                 if actual != expected:
                     raise LibraryError("Recovery stopped: committed files changed externally")
             journal.unlink()
+            shutil.rmtree(directory / "backup", ignore_errors=True)
             return True
     if git_operation:
         staged = service.backend.run(library.root,"diff","--cached","--name-only","-z").stdout
@@ -398,10 +454,11 @@ def recover(library, assume_owned_lock=False):
             temporary_index.write_bytes(original_index.read_bytes())
             os.replace(temporary_index,index)
     journal.unlink()
+    shutil.rmtree(directory / "backup", ignore_errors=True)
     return True
 
 
-def transactional(message, include_models=True):
+def transactional(message, include_models=True, lazy_models=False):
     """Wrap legacy operations; nested calls reuse the same staged library."""
     def decorate(function):
         @wraps(function)
@@ -414,7 +471,7 @@ def transactional(message, include_models=True):
                 # Standalone file helpers retain their existing atomic behavior.
                 return function(*args, **kwargs)
             try:
-                with LibraryTransaction(library, message, include_models=include_models):
+                with LibraryTransaction(library, message, include_models=include_models, lazy_models=lazy_models):
                     # Remap explicit target paths, leaving import sources untouched.
                     import inspect
                     bound = inspect.signature(function).bind(*args,**kwargs)
@@ -436,6 +493,12 @@ def transactional(message, include_models=True):
                 return rejected.result
         return run
     return decorate
+
+
+def stage_model(path):
+    transaction = _transaction.get()
+    if transaction is not None:
+        transaction.materialize_model(path)
 
 
 class _Rejected(Exception):
