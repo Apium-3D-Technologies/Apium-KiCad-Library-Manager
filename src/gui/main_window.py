@@ -35,6 +35,10 @@ class GitToolButton(QToolButton):
                 self.neutral_icon.addPixmap(neutral,mode)
         self.setIcon(self.neutral_icon)
 
+    def set_status_color(self, color):
+        self.setStyleSheet("QToolButton { color: " + color + "; padding: 6px 8px; }"
+                          "QToolButton:disabled { color: " + color + "; }")
+
     def enterEvent(self,event):
         if hasattr(self,"original_icon"):
             self.setIcon(self.original_icon)
@@ -115,6 +119,7 @@ class ApiumLibraryManager(QMainWindow):
         self.git_status = QLabel()
         self.git_status.setWordWrap(True)
         self.git_status.hide()
+        controls.addStretch(1)
         for name, label, icon, action in (
             ("pull_button", "Pull updates", "pull_changes.svg", self._pull_git),
             ("push_button", "Push changes", "push_changes.svg", self._push_git),
@@ -134,7 +139,6 @@ class ApiumLibraryManager(QMainWindow):
             # Controller uses a visibility handle for toolbar and header buttons.
             button.toolbar_action = button
             setattr(self, name, button)
-        controls.addStretch(1)
         controls.addWidget(self.library_selector)
         controls.addWidget(self.settings_button)
         self.tabs.setCornerWidget(corner,Qt.TopRightCorner)

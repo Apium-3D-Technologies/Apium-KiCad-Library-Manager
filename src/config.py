@@ -26,8 +26,11 @@ class GitSettings:
     sync_mode: str = "automatic"
     paused: bool = False
     executable: str = "git"
+    check_interval_minutes: int = 5
 
     def validate(self):
+        if type(self.check_interval_minutes) is not int or not 1 <= self.check_interval_minutes <= 1440:
+            raise ValueError("Remote check interval must be between 1 and 1440 minutes")
         if self.sync_mode not in ("automatic", "manual"):
             raise ValueError("Invalid synchronization mode")
         if self.enabled and (not self.author_name.strip() or not self.author_email.strip()):

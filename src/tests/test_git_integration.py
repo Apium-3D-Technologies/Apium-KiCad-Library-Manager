@@ -106,6 +106,37 @@ class GitIntegrationTests(unittest.TestCase):
         with self.assertRaises(GitError):
             service.action_availability()
 
+    def test_remote_check_detects_updates_without_installing_or_publishing(self):
+        first, second, remote = self.clients()
+        self.edit(second, {"Value": "47k"})
+        SyncCoordinator(second).sync(True)
+        self.edit(first, {"MPN": "LOCAL"})
+        original_head = self.backend.head(first.root)
+        original_files = first.symbols.read_bytes()
+        available = GitService(first).action_availability(fetch_remote=True)
+        self.assertTrue(available["remote_checked"])
+        self.assertEqual((available["ahead"], available["behind"]), (1, 1))
+        self.assertEqual(self.backend.head(first.root), original_head)
+        self.assertEqual(first.symbols.read_bytes(), original_files)
+        remote_head = self.backend.run(self.base, "--git-dir", remote, "rev-parse", "HEAD").text
+        self.assertNotEqual(remote_head, original_head)
+
+    def test_failed_remote_check_retains_unpublished_commit_count(self):
+        first, second, remote = self.clients()
+        self.edit(first, {"Value": "22k"})
+        service = GitService(first)
+        original_run = service.backend.run
+        def run(root, *args, **kwargs):
+            if args[0] == "fetch":
+                raise GitError("network", "Remote unavailable; local changes are saved.")
+            return original_run(root, *args, **kwargs)
+        with patch.object(service.backend, "run", side_effect=run):
+            available = service.action_availability(fetch_remote=True)
+        self.assertTrue(available["push"])
+        self.assertEqual(available["ahead"], 1)
+        self.assertFalse(available["remote_checked"])
+        self.assertTrue(available["remote_error"])
+
     def test_lossless_properties_with_empty_values_and_escaped_quotes(self):
         text = set_properties(SYMBOL,"R",{"Value":'"quoted" (Ω)',"MPN":""})
         record = symbol_records(text)[0]

@@ -5,7 +5,7 @@ from PyQt5.QtCore import QThread, pyqtSignal, QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                             QFormLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                            QTextEdit, QVBoxLayout)
+                            QTextEdit, QVBoxLayout, QSpinBox)
 from .. import config
 from ..git_backend import GitBackend, GitError
 from ..git_service import GitService
@@ -115,6 +115,12 @@ class LibraryGitDialog(QDialog):
         self.mode.addItem(tr("Manual"),"manual")
         self.mode.setCurrentIndex(self.mode.findData(library.git.sync_mode))
         form.addRow(tr("Synchronization:"),self.mode)
+        self.check_interval = QSpinBox()
+        self.check_interval.setRange(1, 1440)
+        self.check_interval.setValue(library.git.check_interval_minutes)
+        self.check_interval.setSuffix(tr(" min"))
+        self.check_interval.setToolTip(tr("Check remote updates without changing library files. In automatic mode, this is also the synchronization interval."))
+        form.addRow(tr("Remote check interval:"), self.check_interval)
         self.paused = QCheckBox(tr("Pause automatic synchronization"))
         self.paused.setChecked(library.git.paused)
         form.addRow(self.paused)
@@ -146,7 +152,8 @@ class LibraryGitDialog(QDialog):
     def settings(self):
         settings = config.GitSettings(self.enabled.isChecked(), self.remote.text().strip(),self.branch.text().strip(),
                                       self.name.text().strip(),self.email.text().strip(),self.mode.currentData(),
-                                      self.paused.isChecked(),self.executable.text().strip() or "git")
+                                      self.paused.isChecked(),self.executable.text().strip() or "git",
+                                      self.check_interval.value())
         settings.validate()
         return settings
 

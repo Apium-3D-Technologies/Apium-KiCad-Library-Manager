@@ -175,7 +175,7 @@ class SyncCoordinator:
                     raise
             self.journal.unlink()
             self._remove_candidate(candidate)
-            ahead = self.backend.run(root,"rev-list","--count",f"{remote}..HEAD").text
+            ahead = "0" if publish else self.backend.run(root,"rev-list","--count",f"{remote}..HEAD").text
             return {"state":"current" if publish or ahead == "0" else "local", "ahead":int(ahead), "conflicts":[]}
         raise GitError("remote_advanced","Remote kept changing; try synchronization again later")
 

@@ -23,6 +23,8 @@ class GitController(QObject):
         self.failures = {}
         self.availability = {}
         self.availability_due = {}
+        self.remote_due = {}
+        self.remote_errors = {}
         self.probe_task = None
         self.availability_epoch = 0
         self.timer = QTimer(self)
@@ -43,8 +45,12 @@ class GitController(QObject):
             if library.git.enabled and library.git.sync_mode == "automatic" and not library.git.paused:
                 if time.monotonic() >= self.next_check.get(key,0) and not SyncCoordinator(library).pending():
                     self.enqueue(library,True,False)
-                    self.next_check[key] = time.monotonic()+300
+                    self.next_check[key] = time.monotonic()+library.git.check_interval_minutes*60
         self.start_next()
+        for library in self.window.settings.libraries:
+            key = str(library.root)
+            if library.git.enabled and not library.git.paused and time.monotonic() >= self.remote_due.get(key,0) and not SyncCoordinator(library).pending():
+                self.probe_availability(library)
         self.update_controls()
 
     def enqueue(self,library,publish,manual=True,decisions=None):
@@ -55,12 +61,19 @@ class GitController(QObject):
             return
         if self.task and self.running_key == key:
             return
-        if not any(str(item[0].root) == key for item in self.queue):
+        for index, item in enumerate(self.queue):
+            if str(item[0].root) == key:
+                # A clicked push must not disappear behind an already queued pull.
+                self.queue[index] = (library, publish or item[1], manual or item[2], decisions or item[3])
+                break
+        else:
             self.queue.append((library,publish,manual,decisions))
+        if manual:
+            self.window.statusBar().showMessage(tr("Synchronization queued."))
         self.start_next()
 
     def start_next(self):
-        if self.task or not self.queue or self.window._busy():
+        if self.task or self.probe_task or not self.queue or self.window._busy():
             return
         library,publish,manual,decisions = self.queue.popleft()
         # Frozen config may have changed while a task waited in the queue.
@@ -70,8 +83,11 @@ class GitController(QObject):
         self.running_key = str(library.root)
         self.running_library = library
         self.manual = manual
+        self.running_publish = publish
+        self.task_successful = False
         self.allow_install = not (self.active() and self.active().root == library.root and self.form_open())
         self.status[self.running_key] = tr("Synchronizing...")
+        self.window.statusBar().showMessage(self.status[self.running_key])
         self.task = GitTask(lambda: SyncCoordinator(library).sync(publish,decisions,self.allow_install,interactive=manual),self)
         self.task.completed.connect(self.completed)
         self.task.finished.connect(self.finished)
@@ -89,6 +105,7 @@ class GitController(QObject):
 
     def completed(self,result,error):
         key,library = self.running_key,self.running_library
+        self.task_successful = error is None
         if error:
             failures = self.failures.get(key,0)+1
             self.failures[key] = failures
@@ -103,11 +120,16 @@ class GitController(QObject):
                 box.exec_()
         else:
             self.failures.pop(key,None)
-            self.next_check[key] = time.monotonic()+300
+            self.next_check[key] = time.monotonic()+library.git.check_interval_minutes*60
+            self.remote_due[key] = self.next_check[key]
+            self.remote_errors.pop(key,None)
             self.status[key] = {"current":tr("Up to date"),"conflicts":tr("Decision needed"),"waiting":tr("Close the part editor to apply updates"),
                                 "local":tr("Local changes not yet published")}.get(result["state"],result["state"])
             if self.active() and self.active().root == library.root and result["state"] not in ("conflicts","waiting") and self.allow_install:
                 self.window._refresh_library()
+            if self.manual and result["state"] == "current" and self.running_publish:
+                self.status[key] = tr("Push completed successfully.")
+        self.window.statusBar().showMessage(library.name + " · " + self.status[key])
         self.update_controls()
 
     def finished(self):
@@ -123,7 +145,7 @@ class GitController(QObject):
             if not SyncCoordinator(self.running_library).pending():
                 self.window.edit_tab.save_btn.setEnabled(self.window.edit_tab.list_widget.currentItem() is not None)
                 self.window.remove_tab.remove_btn.setEnabled(self.window.remove_tab.list_widget.currentItem() is not None)
-        if self.manual and SyncCoordinator(self.running_library).pending():
+        if self.manual and self.task_successful and SyncCoordinator(self.running_library).pending():
             self.resolve()
         self.start_next()
         self.update_controls()
@@ -133,9 +155,12 @@ class GitController(QObject):
         if self.probe_task or self.task or self.window._busy() or time.monotonic() < self.availability_due.get(key,0):
             return
         self.availability_due[key] = time.monotonic()+10
+        fetch_remote = not library.git.paused and time.monotonic() >= self.remote_due.get(key,0)
+        if fetch_remote:
+            self.remote_due[key] = time.monotonic()+library.git.check_interval_minutes*60
         self.probe_library = library
         self.probe_epoch = self.availability_epoch
-        self.probe_task = GitTask(lambda: GitService(library).action_availability(),self)
+        self.probe_task = GitTask(lambda: GitService(library).action_availability(fetch_remote=fetch_remote),self)
         self.probe_task.completed.connect(self.probe_completed)
         self.probe_task.finished.connect(self.probe_finished)
         self.probe_task.start()
@@ -144,6 +169,10 @@ class GitController(QObject):
         library = self.probe_library
         current = next((item for item in self.window.settings.libraries if item.root == library.root),None)
         if current and current.git == library.git and self.probe_epoch == self.availability_epoch:
+            if result and result.get("remote_error"):
+                self.remote_errors[str(library.root)] = result["remote_error"]
+            elif result and result.get("remote_checked"):
+                self.remote_errors.pop(str(library.root),None)
             self.availability[str(library.root)] = result if error is None else {"pull":False,"push":False,"reason":str(error)}
         else:
             self.availability_due.pop(str(library.root),None)
@@ -151,6 +180,7 @@ class GitController(QObject):
     def probe_finished(self):
         task,self.probe_task = self.probe_task,None
         task.deleteLater()
+        self.start_next()
         self.update_controls()
 
     def resolve(self):
@@ -174,7 +204,7 @@ class GitController(QObject):
         if dialog.abort_requested:
             OperationDialog(tr("Abort synchronization"),coordinator.abort,self.window).exec_()
             self.status[str(library.root)] = tr("Local changes not yet published")
-            self.next_check[str(library.root)] = time.monotonic()+300
+            self.next_check[str(library.root)] = time.monotonic()+library.git.check_interval_minutes*60
         else:
             pending["decisions"] = dialog.decisions
             atomic_json(coordinator.journal,pending)
@@ -190,6 +220,12 @@ class GitController(QObject):
                 continue
             pending_item = SyncCoordinator(item).pending() if item.git.enabled else None
             status = tr("Decision needed") if pending_item and pending_item["phase"] == "conflicts" else self.status.get(str(item.root),"")
+            known = self.availability.get(str(item.root), {})
+            if not item.git.enabled:
+                status = tr("Git disabled")
+            elif not pending_item and not (self.task and self.running_key == str(item.root)) and "ahead" in known and status in (
+                    "", tr("Up to date"), tr("Local changes not yet published"), tr("Push completed successfully.")):
+                status = tr("{ahead} local · {behind} remote", ahead=known["ahead"], behind=known["behind"])
             label = item.name + (" · " + status if status else "")
             self.window.library_selector.setItemText(index,label)
             self.window.library_selector.setItemData(index,status,Qt.ToolTipRole)
@@ -207,8 +243,16 @@ class GitController(QObject):
             action = "pull" if name == "pull_button" else "push"
             getattr(self.window,name).setEnabled(enabled and not busy and not pending and available.get(action,False) and not (action == "push" and draft))
             button = getattr(self.window,name)
+            button.set_status_color("#39b86b" if action == "push" and available.get("push") else "#909090")
             reason = available.get("reason",tr("Checking repository status..."))
             button.setToolTip((button.text() if available.get(action) else tr(reason)) if enabled else tr("Settings") + " → " + tr("Library Git Settings") + " → " + tr("Enable Git for this library"))
+            if enabled and available.get(action):
+                if action == "push" and "ahead" in available:
+                    button.setToolTip(tr("{count} local commit(s) to publish.", count=available["ahead"]))
+                elif action == "pull" and "behind" in available:
+                    button.setToolTip(tr("{count} remote commit(s) available. Pull integrates these updates.", count=available["behind"]))
+                if self.remote_errors.get(str(library.root)):
+                    button.setToolTip(button.toolTip() + "\n" + tr("Remote check failed; showing the last known state.") + "\n" + self.remote_errors[str(library.root)])
             if enabled and action == "push" and draft:
                 button.setToolTip(tr("Save or discard your part changes before continuing."))
         self.window.conflict_button.toolbar_action.setVisible(bool(pending))
@@ -252,6 +296,8 @@ class GitController(QObject):
         self.availability.clear()
         self.availability_epoch += 1
         self.availability_due.clear()
+        self.remote_due.clear()
+        self.remote_errors.clear()
         self.update_controls()
 
     def stop(self):

@@ -89,18 +89,29 @@ class GitService:
     def history(self, limit=100):
         return self.backend.run(self.library.root, "log", f"-{limit}", "--format=%h  %an  %ad  %s", "--date=short").text
 
-    def action_availability(self):
-        """Read local Git state without fetching or opening authentication UI."""
+    def action_availability(self, fetch_remote=False):
+        """Inspect commit counts, optionally fetching without authentication UI."""
         root,settings = self.library.root,self.library.git
         self.backend.clean(root,settings.branch)
         remote = self.backend.run(root,"remote","get-url",settings.remote,check=False)
         if remote.code or not remote.text:
             return {"pull":False,"push":False,"reason":"Repository unavailable. Check the remote URL and your access."}
         reference = f"refs/remotes/{settings.remote}/{settings.branch}"
+        remote_error = ""
+        if fetch_remote:
+            try:
+                self.backend.run(root, "fetch", "--no-tags", settings.remote,
+                                 f"refs/heads/{settings.branch}:{reference}", network=True, interactive=False)
+            except GitError as error:
+                remote_error = str(error)
         if self.backend.run(root,"rev-parse","--verify",reference,check=False).code:
-            return {"pull":True,"push":False,"reason":"Fetch remote updates before publishing."}
+            return {"pull":True,"push":False,"reason":"Fetch remote updates before publishing.",
+                    "remote_error":remote_error, "remote_checked":False}
         ahead = int(self.backend.run(root,"rev-list","--count",f"{reference}..HEAD").text)
-        return {"pull":True,"push":ahead > 0,"reason":"" if ahead else "No local commits to publish."}
+        behind = int(self.backend.run(root,"rev-list","--count",f"HEAD..{reference}").text)
+        return {"pull":True,"push":ahead > 0,"ahead":ahead,"behind":behind,
+                "reason":"" if ahead else "No local commits to publish.",
+                "remote_error":remote_error, "remote_checked":fetch_remote and not remote_error}
 
     def configure(self):
         library = self.library

@@ -31,7 +31,8 @@ class GitGuiTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.root=Path(self.temp.name)
-        self.env=patch.dict(os.environ,{"APIUM_MANAGER_STATE_ROOT":str(self.root/"state")})
+        self.env=patch.dict(os.environ,{"APIUM_MANAGER_STATE_ROOT":str(self.root/"state"),
+                                      "GIT_CONFIG_GLOBAL":os.devnull,"GIT_CONFIG_NOSYSTEM":"1"})
         self.env.start()
         library_root=self.root/"library"
         library_root.mkdir()
@@ -71,6 +72,104 @@ class GitGuiTests(unittest.TestCase):
         self.assertEqual(dialog.read_settings().libraries[0].git,library.git)
         dialog.close()
 
+    def test_remote_interval_is_editable_and_persisted(self):
+        library = replace(self.library, git=config.GitSettings(check_interval_minutes=17))
+        dialog = LibraryGitDialog(library)
+        self.assertEqual(dialog.check_interval.value(), 17)
+        dialog.check_interval.setValue(23)
+        configured = replace(library, git=dialog.settings())
+        self.store.save(config.AppSettings(libraries=[configured]))
+        self.assertEqual(self.store.load().libraries[0].git.check_interval_minutes, 23)
+        dialog.close()
+
+    def test_remote_checks_respect_interval_in_manual_mode(self):
+        library = replace(self.library, git=config.GitSettings(enabled=True, sync_mode="manual", check_interval_minutes=7))
+        self.window.settings.libraries = [library]
+        controller = self.window.git_controller
+        with patch("apium_lib.gui.git_controller.time.monotonic", return_value=100), \
+             patch("apium_lib.gui.git_controller.GitTask") as task, \
+             patch("apium_lib.gui.git_controller.GitService") as service:
+            controller.probe_availability(library)
+            task.call_args.args[0]()
+            service.return_value.action_availability.assert_called_once_with(fetch_remote=True)
+        controller.probe_task = None
+        with patch("apium_lib.gui.git_controller.time.monotonic", return_value=111), \
+             patch("apium_lib.gui.git_controller.GitTask") as task, \
+             patch("apium_lib.gui.git_controller.GitService") as service:
+            controller.probe_availability(library)
+            task.call_args.args[0]()
+            service.return_value.action_availability.assert_called_once_with(fetch_remote=False)
+        controller.probe_task = None
+        with patch("apium_lib.gui.git_controller.time.monotonic", return_value=521), \
+             patch("apium_lib.gui.git_controller.GitTask") as task, \
+             patch("apium_lib.gui.git_controller.GitService") as service:
+            controller.probe_availability(library)
+            task.call_args.args[0]()
+            service.return_value.action_availability.assert_called_once_with(fetch_remote=True)
+        controller.probe_task = None
+
+    def test_push_click_upgrades_a_queued_pull(self):
+        library = replace(self.library, git=config.GitSettings(enabled=True, sync_mode="manual"))
+        controller = self.window.git_controller
+        with patch.object(controller, "start_next"):
+            controller.enqueue(library, False)
+            controller.enqueue(library, True)
+        self.assertEqual(len(controller.queue), 1)
+        self.assertTrue(controller.queue[0][1])
+        controller.queue.clear()
+
+    def test_push_button_publishes_saved_commits_and_reports_success(self):
+        from apium_lib.git_service import GitService
+        from apium_lib.library_ops import save_part
+        (self.library.footprints / "R.kicad_mod").write_text('(footprint "R")')
+        library = GitService(replace(self.library, git=config.GitSettings(enabled=True, author_name="Test", author_email="test@example.com", sync_mode="manual"))).configure()
+        backend = GitService(library).backend
+        remote = self.root / "remote.git"
+        backend.run(self.root, "init", "--bare", remote)
+        backend.run(library.root, "remote", "add", "origin", remote)
+        backend.run(library.root, "push", "origin", library.git.branch)
+        previous = backend.head(library.root)
+        with config.library_scope(library):
+            self.assertTrue(save_part("R", {"Value": "22k"}))
+        expected = backend.head(library.root)
+        self.assertNotEqual(previous, expected)
+        self.window.settings.libraries = [library]
+        config.set_active_library(library)
+        controller = self.window.git_controller
+        controller.availability[str(library.root)] = GitService(library).action_availability()
+        with patch.object(controller, "probe_availability"), \
+             patch("apium_lib.gui.git_controller.QMessageBox.exec_", return_value=0):
+            controller.update_controls()
+            self.assertTrue(self.window.push_button.isEnabled())
+            self.window.push_button.click()
+            running = controller.task
+            self.assertTrue(running.wait(60000))
+            self.app.processEvents()
+            self.assertIsNone(controller.task)
+        actual = backend.run(self.root, "--git-dir", remote, "rev-parse", f"refs/heads/{library.git.branch}").text
+        self.assertEqual(actual, expected, controller.status.get(str(library.root)))
+        self.assertIn(tr("Push completed successfully."), self.window.statusBar().currentMessage())
+
+    def test_failed_sync_with_pending_journal_does_not_restart_itself(self):
+        from unittest.mock import Mock
+        library = replace(self.library, git=config.GitSettings(enabled=True, sync_mode="manual"))
+        self.window.settings.libraries = [library]
+        controller = self.window.git_controller
+        controller.task = Mock()
+        controller.running_library = library
+        controller.running_key = str(library.root)
+        controller.manual = True
+        with patch("apium_lib.gui.git_controller.SyncCoordinator") as sync, \
+             patch("apium_lib.gui.git_controller.QMessageBox.exec_", return_value=0), \
+             patch.object(controller, "resolve") as resolve, \
+             patch.object(controller, "probe_availability"):
+            sync.return_value.pending.return_value = {"phase": "preparing"}
+            controller.completed(None, RuntimeError("Test synchronization failure"))
+            controller.finished()
+        resolve.assert_not_called()
+        self.assertIsNone(controller.task)
+        self.assertIn("Test synchronization failure", self.window.statusBar().currentMessage())
+
     def test_push_is_disabled_without_unpublished_commits_and_during_work(self):
         library = replace(self.library,git=config.GitSettings(enabled=True,sync_mode="manual"))
         self.window.settings.libraries=[library]
@@ -84,6 +183,8 @@ class GitGuiTests(unittest.TestCase):
             controller.availability[key]["push"]=True
             controller.update_controls()
             self.assertTrue(self.window.push_button.isEnabled())
+            self.assertIn("#39b86b", self.window.push_button.styleSheet())
+            self.assertIn("#909090", self.window.pull_button.styleSheet())
             self.window.edit_tab._library_operation_active=True
             try:
                 controller.update_controls()
