@@ -92,13 +92,14 @@ def ensure_part_ids(text, relative_path, legacy=True):
     return replace_spans(text, changes)
 
 
-def symbol_records(text):
+def symbol_records(text, root=None):
+    from .search import lcsc_number
     records = []
-    for node in parse(text).children:
+    for node in (root if root is not None else parse(text)).children:
         if node.kind != "symbol":
             continue
         props = {key: prop.value(2) for key, prop in properties(node).items()}
         records.append({"name": node.value(), "properties": props, "body": text[node.start:node.end],
                         "mpn": props.get("MPN") or props.get("Value") or node.value(),
-                        "lcsc": props.get("LCSC", props.get("ki_keywords", ""))})
+                        "lcsc": lcsc_number(props)})
     return records

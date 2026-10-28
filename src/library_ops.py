@@ -98,10 +98,8 @@ def generate_search_value(value: str) -> str:
     return " ".join(sorted(list(clean_terms)))
 
 def parse_symbols_from_library(lib_path: Path) -> List[Dict]:
-    from .sexpr import symbol_records
-    if not lib_path.exists():
-        return []
-    return symbol_records(lib_path.read_text(encoding="utf-8"))
+    from .search import library_records
+    return library_records(lib_path)
 
 
 def remove_symbol_from_library(lib_path: Path, symbol_name: str) -> bool:
@@ -236,6 +234,10 @@ def merge_symbol_into_library(
         logging.warning(f"  Warning: Could not parse symbol content from {symbol_file}")
         return False
 
+    from .sexpr import parse, properties as symbol_properties, set_properties
+    from .search import keywords
+    original_props = {key: prop.value(2) for key, prop in symbol_properties(parse(original_symbol_block)).items()}
+
     # Build the renamed symbol
     # We need to find where the name is to replace it.
     # (symbol "NAME" ...
@@ -325,6 +327,8 @@ def merge_symbol_into_library(
             effective_value = new_name # Fallback
             
     search_val = generate_search_value(effective_value)
+    if original_props.get('Search') and original_props['Search'] != generate_search_value(original_props.get('Value', '')):
+        search_val = original_props['Search']
     symbol_content = insert_property(symbol_content, "Search", search_val)
 
     # Add LCSC property if provided
@@ -368,6 +372,11 @@ def merge_symbol_into_library(
         logging.error(f"  Error: Invalid library file format")
         return False
 
+    final_props = {key: prop.value(2) for key, prop in symbol_properties(parse(symbol_content)).items()}
+    wrapper = set_properties('(kicad_symbol_lib ' + symbol_content + ')', new_name,
+                             {'ki_keywords': keywords(final_props, original_props)})
+    imported = next(n for n in parse(wrapper).children if n.kind == 'symbol')
+    symbol_content = wrapper[imported.start:imported.end]
     new_content = (
         target_content[:last_paren].rstrip() + "\n  " + symbol_content.strip() + "\n)\n"
     )
@@ -673,15 +682,21 @@ def generate_part_id(part_info: dict) -> str:
 
 @transactional("fix: Update part properties", include_models=False)
 def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[str, str]) -> bool:
-    from .sexpr import set_properties
+    from .sexpr import set_properties, symbol_records
+    from .search import keywords
     if not lib_path.exists():
         return False
     values = dict(properties)
     if "Value" in values and "Search" not in values:
         values["Search"] = generate_search_value(values["Value"])
     try:
-        updated = set_properties(lib_path.read_text(encoding="utf-8"), symbol_name, values)
-    except ValueError:
+        text = lib_path.read_text(encoding="utf-8")
+        previous = next(p['properties'] for p in symbol_records(text) if p['name'] == symbol_name)
+        if 'Value' in values and values.get('Search') == previous.get('Search') == generate_search_value(previous.get('Value', '')):
+            values['Search'] = generate_search_value(values['Value'])
+        values['ki_keywords'] = keywords({**previous, **values}, previous)
+        updated = set_properties(text, symbol_name, values)
+    except (ValueError, StopIteration):
         return False
     lib_path.write_text(updated, encoding="utf-8", newline="\n")
     return True

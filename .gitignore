@@ -21,6 +21,7 @@
 !/scripts/setup.sh
 !/scripts/build.ps1
 !/scripts/build.sh
+!/scripts/update_search_keywords.py
 
 # Icons and other application resources live here exclusively.
 !/resource/**

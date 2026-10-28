@@ -117,7 +117,7 @@ def merge_symbols(base, local, remote, path, authors=("", ""), decisions=None):
         selected_props = properties(selected_node)
         changes, additions = [], []
         for field in sorted(set().union(*(p.keys() for p in props))):
-            if field == "Search":
+            if field in ("Search", "ki_keywords"):
                 continue
             values = [p[field].value(2) if field in p else None for p in props]
             value, collision = choose(*values)
@@ -155,11 +155,33 @@ def merge_symbols(base, local, remote, path, authors=("", ""), decisions=None):
         from .library_ops import generate_search_value
         from .sexpr import set_properties
         final_props = properties(parse(selected))
-        if "Search" in final_props and "Value" in final_props:
+        if any('Search' in group for group in props):
+            manual = [group['Search'].value(2) if 'Search' in group and
+                      group['Search'].value(2) != generate_search_value(group['Value'].value(2) if 'Value' in group else '')
+                      else None for group in props]
+            search, collision = choose(*manual)
+            if collision:
+                search = resolve('Search', manual)
+            search = search if search is not None else generate_search_value(final_props['Value'].value(2) if 'Value' in final_props else '')
             wrapper = "(kicad_symbol_lib " + selected + ")"
-            wrapper = set_properties(wrapper, parse(selected).value(), {"Search": generate_search_value(final_props["Value"].value(2))})
+            wrapper = set_properties(wrapper, parse(selected).value(), {"Search": search})
             node = next(n for n in parse(wrapper).children if n.kind == "symbol")
             selected = wrapper[node.start:node.end]
+        # Keywords derived from independent property edits must not conflict.
+        # Merge only the free terms using ordinary three-way membership rules.
+        from .search import custom_terms, keywords
+        prop_values = [{key: prop.value(2) for key, prop in group.items()} for group in props]
+        free_sets = [set(custom_terms(group)) for group in prop_values]
+        extras = []
+        for term in sorted(set.union(*free_sets)):
+            keep, _ = choose(*(term in group for group in free_sets))
+            if keep:
+                extras.append(term)
+        wrapper = '(kicad_symbol_lib ' + selected + ')'
+        final = {key: prop.value(2) for key, prop in properties(parse(selected)).items()}
+        wrapper = set_properties(wrapper, parse(selected).value(), {'ki_keywords': keywords(final, extras=extras)})
+        node = next(n for n in parse(wrapper).children if n.kind == 'symbol')
+        selected = wrapper[node.start:node.end]
         output.append(selected)
     # Unknown library-level fields participate in the three-way comparison too.
     headers = []

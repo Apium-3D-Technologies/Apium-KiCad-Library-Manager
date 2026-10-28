@@ -564,7 +564,7 @@ class EditTab(QWidget):
 
     def search_components(self):
         """Execute search for components to edit."""
-        query = self.search_field.text().strip().lower()
+        query = self.search_field.text().strip()
         # Enable button if there is text
         self.search_btn.setEnabled(bool(query))
         

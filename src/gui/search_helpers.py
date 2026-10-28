@@ -3,47 +3,9 @@ from collections import Counter
 from typing import List, Dict, Optional
 
 def filter_symbols(symbols: List[dict], query: str) -> List[dict]:
-    """
-    Filter symbols based on the query string.
-    
-    Search Order/Priority:
-    1. Strict match on LCSC, MPN, Name, or Value.
-    
-    Args:
-        symbols: List of symbol dictionaries (parsed from library).
-        query: The search string.
-        
-    Returns:
-        List of matching symbol dictionaries.
-    """
-    if not query:
-        return symbols
-
-    unique = {}
-
-    for sym in symbols:
-        # 1. Broad check on main identifiers
-        mpn = sym.get("mpn", "") or ""
-        lcsc = sym.get("lcsc", "") or ""
-        name = sym.get("name", "") or ""
-        
-        # Check standard fields
-        found = (
-            query in name.lower() 
-            or query in mpn.lower() 
-            or query in lcsc.lower()
-        )
-        
-        # 2. Check Value
-        if not found:
-            val = sym.get("properties", {}).get("Value", "")
-            if val and query in str(val).lower():
-                found = True
-        
-        if found:
-            unique[sym["name"]] = sym
-            
-    return list(unique.values())
+    """Match all terms across fields, comparing electrical quantities exactly."""
+    from ..search import search_symbols
+    return search_symbols(symbols, query)
 
 
 def get_duplicate_status(symbols: List[dict]) -> Dict[str, bool]:

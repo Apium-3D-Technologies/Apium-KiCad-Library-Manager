@@ -119,7 +119,7 @@ class RemoveTab(QWidget):
 
     def search_components(self):
         """Perform search based on input."""
-        query = self.search_field.text().strip().lower()
+        query = self.search_field.text().strip()
         # Ensure button stays enabled if text exists
         self.search_btn.setEnabled(bool(query))
         
