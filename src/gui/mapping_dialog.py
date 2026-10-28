@@ -1,5 +1,6 @@
 from apium_lib.localization import tr
 from typing import Dict, List
+from dataclasses import replace
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
     QTableWidget, QTableWidgetItem, QHeaderView,
@@ -13,6 +14,10 @@ from PyQt5.QtGui import QPen, QBrush, QColor, QPainterPath
 from ..footprint_parser import FootprintParser
 from ..symbol_parser import PIN_MODES, SymbolParser, SymbolPin, SymbolData
 from .graphics_items import PadItem, SymbolPinItem, ZoomableView
+from .pin_mode_dialog import PinModeMatchingDialog
+from ..pin_modes import symbol_snapshot
+from ..pin_mode_matching import CATEGORIES, component_kind
+from ..sexpr import parse
 
 class EditablePinNumberItem(QGraphicsSimpleTextItem):
     """A pin number label that opens its editor on double click."""
@@ -111,6 +116,10 @@ class PadMappingDialog(QDialog):
         self.table.cellChanged.connect(self._on_cell_changed)
         
         table_layout.addWidget(self.table)
+        self.auto_detect_btn = QPushButton(tr('Auto Detect Pin Modes'))
+        self.auto_detect_btn.setMinimumHeight(34)
+        self.auto_detect_btn.clicked.connect(self._auto_detect_pin_modes)
+        table_layout.addWidget(self.auto_detect_btn)
         
         # Action Buttons
         btn_layout = QHBoxLayout()
@@ -159,6 +168,38 @@ class PadMappingDialog(QDialog):
     def _reset_sym_view(self):
         self.sym_view.fitInView(self.sym_scene.itemsBoundingRect(), Qt.KeepAspectRatio)
         self.sym_view.scale(0.9, 0.9)
+
+    def _auto_detect_pin_modes(self):
+        """Review recommendations in memory; write only when the pad editor is saved."""
+        root = parse(self.symbol_body)
+        symbol = next(n for n in root.children if n.kind == 'symbol') if root.kind == 'kicad_symbol_lib' else root
+        snapshot = symbol_snapshot(self.symbol_body, symbol.value())
+        original_numbers = {pin.identity: pin.number for pin in snapshot.pins}
+        pins = []
+        for pin in snapshot.pins:
+            rows = self._rows_for_pin(pin.number)
+            if rows:
+                row = rows[0]
+                pin = replace(pin, number=self.table.item(row, 0).text(),
+                              name=self.table.item(row, 1).text(),
+                              mode=self.table.cellWidget(row, 2).currentData())
+            pins.append(pin)
+        snapshot = replace(snapshot, pins=tuple(pins))
+        dialog = PinModeMatchingDialog(snapshot, None, self)
+        dialog.manual.update(pin.identity for pin in snapshot.pins
+                             if original_numbers[pin.identity] in self.mode_mapping)
+        dialog.setWindowTitle(tr('Auto Detect Pin Modes'))
+        dialog.save_button.setText(tr('Apply'))
+        category = component_kind(snapshot.metadata, snapshot.pins)
+        dialog.auto_match(category if category in CATEGORIES else 'IC')
+        if dialog.exec_() != QDialog.Accepted or not dialog.saved:
+            return
+        grouped = {}
+        for pin in snapshot.pins:
+            grouped.setdefault(original_numbers[pin.identity], set()).add(dialog.selected_modes[pin.identity])
+        for number, modes in grouped.items():
+            if len(modes) == 1 and self._rows_for_pin(number):
+                self._on_mode_changed(self._rows_for_pin(number)[0], modes.pop())
 
     def _reset_fp_view(self):
         self.fp_view.fitInView(self.fp_scene.itemsBoundingRect(), Qt.KeepAspectRatio)

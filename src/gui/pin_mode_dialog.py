@@ -305,7 +305,8 @@ class PinModeMatchingDialog(QDialog):
         changes = {p.identity: self.selected_modes[p.identity] for p in self.snapshot.pins
                    if self.selected_modes[p.identity] != p.mode}
         try:
-            update_symbol_pin_modes(self.library, self.snapshot.name, changes, self.snapshot.file_hash)
+            if self.library is not None:
+                update_symbol_pin_modes(self.library, self.snapshot.name, changes, self.snapshot.file_hash)
         except Exception as error:
             self.status_label.setText(tr(str(error)))
             QMessageBox.warning(self, tr("Could not save pin modes"), tr(str(error)))

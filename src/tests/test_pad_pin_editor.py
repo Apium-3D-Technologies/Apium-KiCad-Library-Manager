@@ -77,6 +77,30 @@ class PadPinEditorTests(unittest.TestCase):
         self.assertEqual(combo.currentText(), "input")
         self.assertEqual(self.dialog.get_mapping_results()[1:], ({}, {}, {}, {}))
 
+    def test_auto_detect_stages_modes_and_cancel_preserves_files(self):
+        from apium_lib.gui.pin_mode_dialog import PinModeMatchingDialog
+        self.dialog.close()
+        self.dialog = PadMappingDialog(SYMBOL.replace('(pin input', '(pin unspecified'), str(self.footprint))
+        self.dialog.table.item(0, 1).setText("VCC")
+        combo = self.dialog.table.cellWidget(0, 2)
+        original_symbol = self.symbol.read_bytes()
+        original_footprint = self.footprint.read_bytes()
+        def apply(dialog):
+            self.assertIsNone(dialog.library)
+            self.assertEqual(dialog.snapshot.pins[0].name, "VCC")
+            self.assertEqual(dialog.selected_modes[dialog.snapshot.pins[0].identity], "power_in")
+            dialog.save()
+            return QDialog.Accepted
+        with patch.object(PinModeMatchingDialog, "exec_", apply), \
+             patch("apium_lib.gui.pin_mode_dialog.update_symbol_pin_modes") as write:
+            self.dialog._auto_detect_pin_modes()
+        write.assert_not_called()
+        self.assertEqual(combo.currentData(), "power_in")
+        self.assertEqual(self.dialog.get_mapping_results()[-1], {"1": "power_in"})
+        self.dialog.reject()
+        self.assertEqual(self.symbol.read_bytes(), original_symbol)
+        self.assertEqual(self.footprint.read_bytes(), original_footprint)
+
     def test_pin_renumber_is_independent_and_saves_without_mapping(self):
         self.dialog.table.item(0, 0).setText("A1")
         self.assertEqual(self.dialog.table.item(0, 3).text(), "")

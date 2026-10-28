@@ -1,4 +1,5 @@
 {
+  "Auto Detect Pin Modes": "Auto Detect Pin Modes",
   " min": " min",
   "Remote check interval:": "Remote check interval:",
   "Check remote updates without changing library files. In automatic mode, this is also the synchronization interval.": "Check remote updates without changing library files. In automatic mode, this is also the synchronization interval.",

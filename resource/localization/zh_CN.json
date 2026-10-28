@@ -1,4 +1,5 @@
 {
+  "Auto Detect Pin Modes": "自动检测引脚类型",
   " min": " 分钟",
   "Remote check interval:": "远程检查间隔：",
   "Check remote updates without changing library files. In automatic mode, this is also the synchronization interval.": "检查远程更新，不修改库文件。在自动模式下，这也是同步间隔。",

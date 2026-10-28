@@ -1044,10 +1044,18 @@ class EditTab(QWidget):
             return
             
         # Pass symbol body directly to dialog, which now has its own parser
-        body = sym_data["body"]
+        library = config.get_library()
+        if self._form_base != self._editor_fingerprint(library):
+            self.status_label.setText(tr('Library changed; reload the part before saving.'))
+            return
+        body = symbol_snapshot(library.symbols.read_bytes(), sym_data['name']).body
         dlg = PadMappingDialog(body, str(fp_path), self)
-        
-        if dlg.exec_():
+        self._library_operation_active = True
+        try:
+            accepted = dlg.exec_()
+        finally:
+            self._library_operation_active = False
+        if accepted:
             _, name_changes, pin_number_changes, pad_number_changes, mode_changes = dlg.get_mapping_results()
 
             if pin_number_changes or name_changes or pad_number_changes or mode_changes:
