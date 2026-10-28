@@ -36,15 +36,17 @@ def inspect_host(url,git_executable="git"):
             raise GitError("timeout","SSH host verification timed out") from error
     known = Path.home()/".ssh/known_hosts"
     existing = run([executable("ssh-keygen"),"-F",name,"-f",str(known)]).stdout.decode() if known.exists() else ""
+    if any(line.startswith('@revoked ') for line in existing.splitlines()):
+        raise GitError("trust", "SSH host key is revoked; verify it before connecting")
+    # OpenSSH checks the saved key during the actual connection. A separate
+    # keyscan adds no trust and can fail with older Windows SSH versions.
+    if any(line and not line.startswith("#") and len(line.split()) >= 3
+           and not line.startswith("@revoked") for line in existing.splitlines()):
+        return None
     scan = run([executable("ssh-keyscan"),"-T","10","-p",str(port),host])
     keys = [line for line in scan.stdout.decode().splitlines() if line and not line.startswith("#") and len(line.split()) == 3]
     if not keys:
-        raise GitError("network","SSH host could not be reached")
-    if existing:
-        trusted = {tuple(line.split()[1:]) for line in existing.splitlines() if line and not line.startswith("#")}
-        if not any(tuple(line.split()[1:]) in trusted for line in keys):
-            raise GitError("trust","SSH host key changed; verify it before connecting")
-        return None
+        raise GitError("ssh_tools", "SSH host scan failed", scan.stderr.decode(errors="replace"))
     fingerprints = []
     for line in keys:
         fields = line.split()
