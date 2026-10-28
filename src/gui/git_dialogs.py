@@ -65,12 +65,8 @@ class OperationDialog(QDialog):
         self.buttons.setEnabled(False)
         layout.addWidget(self.buttons)
         self.task = GitTask(function, self)
-        self.cancel = QPushButton(tr("Cancel network operation"))
-        self.cancel.clicked.connect(self.task.requestInterruption)
-        layout.addWidget(self.cancel)
         self.task.completed.connect(self.done_task)
         self.task.finished.connect(lambda: self.buttons.setEnabled(True))
-        self.task.finished.connect(lambda: self.cancel.setEnabled(False))
         self.task.finished.connect(lambda: self.accept() if self.successful else None)
         self.task.start()
 

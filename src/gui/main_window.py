@@ -121,10 +121,9 @@ class ApiumLibraryManager(QMainWindow):
         self.git_status.hide()
         controls.addStretch(1)
         for name, label, icon, action in (
+            ("conflict_button", "Resolve pending update", "conflict.svg", self._resolve_git),
             ("pull_button", "Pull updates", "pull_changes.svg", self._pull_git),
             ("push_button", "Push changes", "push_changes.svg", self._push_git),
-            ("conflict_button", "Resolve pending update", "conflict.svg", self._resolve_git),
-            ("cancel_git_button", "Cancel network operation", "pause.svg", self._cancel_git),
         ):
             button = GitToolButton()
             button.setText(tr(label))
@@ -166,10 +165,6 @@ class ApiumLibraryManager(QMainWindow):
 
     def _resolve_git(self):
         self.git_controller.resolve()
-
-    def _cancel_git(self):
-        if self.git_controller.task:
-            self.git_controller.task.requestInterruption()
 
     def _handle_component_added(self, part_id: str, edit_requested: bool):
         """Handle component added event from Add Tab."""

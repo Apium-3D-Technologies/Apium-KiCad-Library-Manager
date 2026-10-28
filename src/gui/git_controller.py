@@ -237,7 +237,6 @@ class GitController(QObject):
         available = self.availability.get(str(library.root),{}) if library else {}
         busy = working or self.window._busy()
         draft = self.form_open()
-        self.window.cancel_git_button.toolbar_action.setVisible(working)
         for name in ("pull_button","push_button"):
             getattr(self.window,name).toolbar_action.setVisible(True)
             action = "pull" if name == "pull_button" else "push"
@@ -255,7 +254,7 @@ class GitController(QObject):
                     button.setToolTip(button.toolTip() + "\n" + tr("Remote check failed; showing the last known state.") + "\n" + self.remote_errors[str(library.root)])
             if enabled and action == "push" and draft:
                 button.setToolTip(tr("Save or discard your part changes before continuing."))
-        self.window.conflict_button.toolbar_action.setVisible(bool(pending))
+        self.window.conflict_button.toolbar_action.setVisible(bool(pending and pending.get("phase") == "conflicts" and pending.get("conflicts")))
         self.window.conflict_button.setEnabled(not working)
         text = tr("Local library")
         if enabled:
