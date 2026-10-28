@@ -108,15 +108,19 @@ class LibraryGitDialog(QDialog):
         self.email = QLineEdit(library.git.author_email)
         self.executable = QLineEdit(library.git.executable)
         self.url = QLineEdit()
-        backend = GitBackend(library.git.executable)
-        try:
-            for widget, args in ((self.name,("config","user.name")), (self.email,("config","user.email")),
-                                 (self.branch,("symbolic-ref","--short","HEAD")),
-                                 (self.url,("remote","get-url",library.git.remote))):
+        def defaults():
+            backend = GitBackend(library.git.executable)
+            return {key: backend.run(library.root,*args,check=False).text for key,args in (
+                ('name',('config','user.name')), ('email',('config','user.email')),
+                ('branch',('symbolic-ref','--short','HEAD')),
+                ('url',('remote','get-url',library.git.remote)))}
+        if not all(widget.text() for widget in (self.name,self.email,self.branch,self.url)):
+            probe = OperationDialog(tr('Checking repository status...'), defaults, self)
+            probe.exec_()
+            values = probe.result_value or {}
+            for key, widget in (('name',self.name),('email',self.email),('branch',self.branch),('url',self.url)):
                 if not widget.text():
-                    widget.setText(backend.run(library.root,*args,check=False).text)
-        except Exception:
-            pass
+                    widget.setText(values.get(key,''))
         form.addRow(tr("Remote name:"),self.remote)
         form.addRow(tr("Remote URL:"),self.url)
         form.addRow(tr("Working branch:"),self.branch)
@@ -172,7 +176,12 @@ class LibraryGitDialog(QDialog):
 
     def check_tools(self):
         try:
-            result = GitBackend(self.executable.text()).capabilities(self.library.root)
+            executable = self.executable.text()
+            operation = OperationDialog(tr('Git tools'), lambda: GitBackend(executable).capabilities(self.library.root), self)
+            operation.exec_()
+            if not operation.successful:
+                return
+            result = operation.result_value
             QMessageBox.information(self,tr("Git tools"), result["git"] + "\n" + (result["lfs"] or tr("Git LFS is not installed.")))
         except Exception as error:
             QMessageBox.warning(self,tr("Git tools"),tr(str(error)))
@@ -184,10 +193,11 @@ class LibraryGitDialog(QDialog):
         layout = QVBoxLayout(dialog)
         text = QTextEdit()
         text.setReadOnly(True)
-        try:
-            text.setPlainText(GitService(self.library).history())
-        except Exception as error:
-            text.setPlainText(tr(str(error)))
+        operation = OperationDialog(tr('Change history'), lambda: GitService(self.library).history(), self)
+        operation.exec_()
+        if not operation.successful:
+            return
+        text.setPlainText(operation.result_value)
         layout.addWidget(text)
         dialog.exec_()
 

@@ -2,7 +2,7 @@
 from collections import deque
 import time
 import weakref
-from PyQt5.QtCore import QObject, QTimer, Qt
+from PyQt5.QtCore import QObject, QTimer, Qt, QEventLoop
 from PyQt5.QtWidgets import QDialog, QMessageBox
 from ..library_transactions import state_dir, atomic_json
 from ..sync_service import SyncCoordinator
@@ -18,6 +18,7 @@ class GitController(QObject):
         self._window = weakref.ref(window)
         self.queue = deque()
         self.task = None
+        self.stopping = False
         self.status = {}
         self.next_check = {}
         self.failures = {}
@@ -73,6 +74,8 @@ class GitController(QObject):
         self.start_next()
 
     def start_next(self):
+        if self.stopping:
+            return
         if self.task or self.probe_task or not self.queue or self.window._busy():
             return
         library,publish,manual,decisions = self.queue.popleft()
@@ -151,6 +154,8 @@ class GitController(QObject):
         self.update_controls()
 
     def probe_availability(self,library):
+        if self.stopping:
+            return
         key = str(library.root)
         if self.probe_task or self.task or self.window._busy() or time.monotonic() < self.availability_due.get(key,0):
             return
@@ -300,9 +305,13 @@ class GitController(QObject):
         self.update_controls()
 
     def stop(self):
+        self.stopping = True
         self.timer.stop()
         self.queue.clear()
-        if self.task:
-            self.task.wait()
-        if self.probe_task:
-            self.probe_task.wait()
+        for task in (self.task, self.probe_task):
+            if task is not None and task.isRunning():
+                task.requestInterruption()
+                loop = QEventLoop()
+                task.finished.connect(loop.quit)
+                if task.isRunning():
+                    loop.exec_()

@@ -934,7 +934,6 @@ class EditTab(QWidget):
             self._library_operation_active = True
             try:
                 dialog = OperationDialog(tr("Save Changes"),operation,self)
-                dialog.cancel.hide()
                 dialog.exec_()
                 if not dialog.successful:
                     return

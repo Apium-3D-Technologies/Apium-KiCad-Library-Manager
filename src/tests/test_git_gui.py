@@ -262,6 +262,41 @@ class GitGuiTests(unittest.TestCase):
         self.assertNotEqual(observed[0][0],main_thread)
         self.assertTrue(observed[0][1])
 
+    def test_unchanged_part_can_be_saved_without_a_cancel_button(self):
+        tab = self.window.edit_tab
+        tab.list_widget.setCurrentRow(0)
+        with patch('apium_lib.gui.tabs.edit_tab.QMessageBox.critical') as error:
+            tab._save_changes()
+        error.assert_not_called()
+        self.assertEqual(tab.status_label.text(), tr('Saved successfully.'))
+
+    def test_slow_git_diagnostics_leave_gui_events_running(self):
+        import threading
+        dialog = LibraryGitDialog(self.library)
+        main_thread = threading.get_ident()
+        for method in ('check_tools', 'history'):
+            event = threading.Event()
+            observed = []
+            def slow(*args, **kwargs):
+                observed.append((threading.get_ident(), event.wait(5)))
+                return {'git': 'git version test', 'lfs': 'test'} if method == 'check_tools' else 'test history'
+            QTimer.singleShot(20, event.set)
+            target = ('apium_lib.gui.git_dialogs.GitBackend.capabilities' if method == 'check_tools'
+                      else 'apium_lib.gui.git_dialogs.GitService.history')
+            # The history viewer and informational message are not part of the
+            # background operation under test; close only those final viewers.
+            original_exec = __import__('PyQt5.QtWidgets', fromlist=['QDialog']).QDialog.exec_
+            from apium_lib.gui.git_dialogs import OperationDialog
+            def execute(viewer):
+                return original_exec(viewer) if isinstance(viewer, OperationDialog) else 0
+            with patch(target, side_effect=slow), patch('apium_lib.gui.git_dialogs.QMessageBox.information'), \
+                 patch('apium_lib.gui.git_dialogs.QDialog.exec_', execute):
+                getattr(dialog, method)()
+            self.assertEqual(len(observed), 1)
+            self.assertNotEqual(observed[0][0], main_thread)
+            self.assertTrue(observed[0][1], method)
+        dialog.close()
+
     def test_header_places_git_between_tabs_and_right_aligned_library_controls(self):
         self.window.settings.libraries=[replace(self.library,git=config.GitSettings(enabled=True))]
         self.window.git_controller.update_controls()
