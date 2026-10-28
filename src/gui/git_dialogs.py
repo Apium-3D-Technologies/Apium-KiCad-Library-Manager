@@ -1,11 +1,11 @@
 """Per-library Git settings and bounded operations outside the GUI thread."""
 from dataclasses import replace
 from pathlib import Path
-from PyQt5.QtCore import QThread, pyqtSignal, QUrl
+from PyQt5.QtCore import QThread, pyqtSignal, QUrl, Qt
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                             QFormLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                            QTextEdit, QVBoxLayout, QSpinBox)
+                            QTextEdit, QVBoxLayout, QProgressBar, QSpinBox)
 from .. import config
 from ..git_backend import GitBackend, GitError
 from ..git_service import GitService
@@ -34,13 +34,28 @@ class OperationDialog(QDialog):
     def __init__(self, title, function, parent=None):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.resize(600, 260)
+        self.setMinimumWidth(460)
+        self.resize(520, 230)
         self.result_value = None
         self.successful = False
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+        heading = QLabel(title)
+        heading.setTextFormat(Qt.PlainText)
+        heading.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(heading)
         self.message = QLabel(tr("Working; please wait..."))
+        self.message.setTextFormat(Qt.PlainText)
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(12)
+        self.progress.setStyleSheet("QProgressBar { border: none; border-radius: 6px; background: rgba(128, 128, 128, 45); }"
+                                   "QProgressBar::chunk { background: #c63d3d; border-radius: 6px; }")
+        layout.addWidget(self.progress)
         self.details = QTextEdit()
         self.details.setReadOnly(True)
         self.details.hide()
@@ -62,6 +77,8 @@ class OperationDialog(QDialog):
     def done_task(self, value, error):
         self.result_value = value
         self.successful = error is None
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0 if error else 100)
         if error:
             self.message.setText(tr(str(error)))
             self.details.setPlainText(getattr(error, "details", ""))
