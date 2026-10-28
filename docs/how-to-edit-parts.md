@@ -10,6 +10,36 @@
 
 If the library changed while you were editing, reload the part before saving.
 
+## Search by identifiers and electrical values
+
+Edit and Remove search across symbol names, LCSC numbers, MPNs, manufacturers,
+values, packages, descriptions and keywords. Every term must match, but terms
+can match different fields: `Murata 10uF 0603` or `HCTL HC-MX3`.
+Exact identifiers appear first. Punctuation in part numbers is literal.
+
+Electrical values are compared by quantity: `100nF` matches `0.1uF`, `0.1µF`
+and `0.1μF`; `1mH` matches `1000uH`; `4k7` matches `4.7kΩ`. Resistance accepts
+`Ω`, `Ω`, `Ohm`, `ohm` and `O`. Voltage, current, frequency and power also
+support SI prefixes. Prefix case matters: `10MO` is ten megaohms, while `10mO`
+is ten milliohms. Unqualified package numbers such as `0603` stay text.
+
+Imports and property edits maintain KiCad's `ki_keywords` from LCSC, MPN,
+value, manufacturer and Search terms, including electrical spelling variants.
+Existing free keywords are retained. Click the Value label to edit additional
+Search terms, then save the part. KiCad uses its own text matching; reload an
+externally changed library before checking its symbol chooser.
+
+To preview keywords for an existing registered library, run:
+
+```powershell
+./.venv/Scripts/python.exe scripts/update_search_keywords.py --library Apium
+```
+
+Append `--apply` to save in one transaction and, with manager Git integration
+enabled, one local commit. A folder can be supplied instead of a registered
+name; register the library to use its saved Git configuration. Repeating the
+command without property changes does not modify files or create another commit.
+
 ## Replace geometry
 
 Use **Symbol**, **Footprint** or **3D Model** to replace the corresponding geometry. Search for another LCSC part, or use **Browse...** to select a local file, then confirm with **OK**.
