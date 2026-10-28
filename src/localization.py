@@ -46,7 +46,7 @@ def display_name(value):
     names = {"symbol": "Symbol", "footprint": "Footprint", "model": "3D Model",
              "manufacturer": "Manufacturer", "mpn": "MPN", "package": "Package",
              "datasheet": "Datasheet", "JLC-Avbl": "JLC Availability",
-             "Odoo-ID": "Odoo ID", "Part-Nr.": "MPN", "FT Rotation Offset": "FT Rotation Offset"}
+             "Odoo-ID": "Legacy property", "Part-Nr.": "MPN", "FT Rotation Offset": "FT Rotation Offset"}
     return tr(names.get(value, value))
 
 

@@ -201,6 +201,8 @@ class ApiumLibraryManager(QMainWindow):
     def _apply_theme(self):
         self._set_settings_icon()
         is_dark = self.settings.dark_mode
+        self.edit_tab.lbl_value.setStyleSheet("font-weight: 600; text-decoration: underline; color: " +
+                                              ("#66b5ff" if is_dark else "#005bbb") + ";")
         app = QApplication.instance()
         if not app:
             return

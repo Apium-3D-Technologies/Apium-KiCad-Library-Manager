@@ -178,7 +178,7 @@ class RemoveTab(QWidget):
         details += tr("<span style='font-weight:bold;'>LCSC:</span> {p0}<br>", p0=sym.get('lcsc', ''))
         details += tr("<br><span style='font-weight:bold;'>Properties:</span><br>")
         for k, v in sym.get("properties", {}).items():
-            if k == "ApiumPartId":
+            if k in ("ApiumPartId", "Odoo-ID"):
                 continue
             details += "<span style='font-weight:bold;'>{p0}:</span> {p1}<br>".format(p0=display_name(k), p1=display_property_value(k, v))
         self.details_label.setText(details)

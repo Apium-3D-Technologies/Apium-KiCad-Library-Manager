@@ -8,7 +8,6 @@ def filter_symbols(symbols: List[dict], query: str) -> List[dict]:
     
     Search Order/Priority:
     1. Strict match on LCSC, MPN, Name, or Value.
-    2. If query is a 4-digit number: Strict match on Odoo-ID.
     
     Args:
         symbols: List of symbol dictionaries (parsed from library).
@@ -21,7 +20,6 @@ def filter_symbols(symbols: List[dict], query: str) -> List[dict]:
         return symbols
 
     unique = {}
-    is_four_digit = len(query) == 4 and query.isdigit()
 
     for sym in symbols:
         # 1. Broad check on main identifiers
@@ -42,12 +40,6 @@ def filter_symbols(symbols: List[dict], query: str) -> List[dict]:
             if val and query in str(val).lower():
                 found = True
         
-        # 3. Check Odoo-ID (strictly if 4 digits)
-        if not found and is_four_digit:
-            odoo = str(sym.get("properties", {}).get("Odoo-ID", ""))
-            if query == odoo:
-                found = True
-                
         if found:
             unique[sym["name"]] = sym
             

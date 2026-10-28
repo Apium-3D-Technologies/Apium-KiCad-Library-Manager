@@ -170,6 +170,25 @@ class GitGuiTests(unittest.TestCase):
         self.assertIsNone(controller.task)
         self.assertIn("Test synchronization failure", self.window.statusBar().currentMessage())
 
+    def test_saving_preserves_existing_odoo_tag_without_adding_one(self):
+        from apium_lib.sexpr import set_properties, symbol_records
+        tab = self.window.edit_tab
+        tab.list_widget.setCurrentRow(0)
+        tab.edit_value.setText("15k")
+        tab._save_changes()
+        self.assertNotIn("Odoo-ID", symbol_records(self.library.symbols.read_text())[0]["properties"])
+        self.library.symbols.write_text(set_properties(self.library.symbols.read_text(), "R", {"Odoo-ID": "1234"}))
+        self.window._refresh_library()
+        tab.list_widget.setCurrentRow(0)
+        tab.edit_value.setText("22k")
+        tab._save_changes()
+        props = symbol_records(self.library.symbols.read_text())[0]["properties"]
+        self.assertEqual(props["Odoo-ID"], "1234")
+        self.assertEqual(props["Value"], "22k")
+        self.assertEqual(tab.list_widget.currentItem().data(Qt.UserRole)["properties"]["Odoo-ID"], "1234")
+        self.assertFalse(hasattr(tab, "edit_odoo"))
+        self.assertFalse(hasattr(tab, "pin_mode_btn"))
+
     def test_push_is_disabled_without_unpublished_commits_and_during_work(self):
         library = replace(self.library,git=config.GitSettings(enabled=True,sync_mode="manual"))
         self.window.settings.libraries=[library]

@@ -1,6 +1,9 @@
 {
-  "Auto Detect Pin Modes": "Pin-Modi automatisch erkennen",
   " min": " Min.",
+  "Auto Detect Pin Modes": "Pin-Modi automatisch erkennen",
+  "Component details": "Bauteildaten",
+  "Sourcing": "Beschaffung",
+  "Geometry": "Geometrie",
   "Remote check interval:": "Intervall für Remote-Prüfung:",
   "Check remote updates without changing library files. In automatic mode, this is also the synchronization interval.": "Prüft Remote-Updates, ohne Bibliotheksdateien zu ändern. Im automatischen Modus ist dies auch das Synchronisationsintervall.",
   "Synchronization queued.": "Synchronisation vorgemerkt.",
@@ -10,6 +13,7 @@
   "Remote check failed; showing the last known state.": "Remote-Prüfung fehlgeschlagen; angezeigt wird der zuletzt bekannte Stand.",
   "{ahead} local · {behind} remote": "{ahead} lokal · {behind} remote",
   "Git disabled": "Git deaktiviert",
+  "Legacy property": "Alte Eigenschaft",
   "%1\nDirectory not found.\nPlease verify the correct directory name was given.": "%1\nVerzeichnis nicht gefunden.\nBitte den Verzeichnisnamen prüfen.",
   "%1\nFile not found.\nPlease verify the correct file name was given.": "%1\nDatei nicht gefunden.\nBitte den Dateinamen prüfen.",
   "%1 already exists.\nDo you want to replace it?": "%1 ist bereits vorhanden.\nSoll die Datei ersetzt werden?",

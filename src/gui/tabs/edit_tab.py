@@ -92,11 +92,18 @@ class EditTab(QWidget):
         
         # Editor Form
         self.editor_container = QWidget()
-        self.editor_container.setStyleSheet("QPushButton { padding: 3px 8px; } QLineEdit, QComboBox, QDoubleSpinBox { padding: 2px 4px; }")
-        self.form_layout = QFormLayout(self.editor_container)
-        self.form_layout.setVerticalSpacing(4)
+        self.editor_container.setStyleSheet("QPushButton { min-height: 20px; padding: 6px 10px; }"
+                                           "QLineEdit, QComboBox, QDoubleSpinBox { min-height: 20px; padding: 5px 4px; }")
+        editor_layout = QVBoxLayout(self.editor_container)
+        editor_layout.setContentsMargins(8, 4, 8, 8)
+        editor_layout.setSpacing(12)
+        details_group = QGroupBox(tr('Component details'))
+        self.form_layout = QFormLayout(details_group)
+        self.form_layout.setVerticalSpacing(8)
         self.form_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         self.form_layout.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.form_layout.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        editor_layout.addWidget(details_group)
         
         # Helper to create row widget
         def create_row_widget(edit_widget, btn_widget):
@@ -138,14 +145,7 @@ class EditTab(QWidget):
         self.remap_btn.setMinimumWidth(120)
         self.remap_btn.setEnabled(False)
         
-        pin_actions = QWidget()
-        pin_actions_layout = QVBoxLayout(pin_actions)
-        pin_actions_layout.setContentsMargins(0, 0, 0, 0)
-        pin_actions_layout.addWidget(self.remap_btn)
-        self.pin_mode_btn = QPushButton(tr('Pin Mode Matching'))
-        self.pin_mode_btn.setEnabled(False)
-        pin_actions_layout.addWidget(self.pin_mode_btn)
-        fp_widget = create_row_widget(self.edit_footprint, pin_actions)
+        fp_widget = create_row_widget(self.edit_footprint, self.remap_btn)
 
         self.edit_package = QLineEdit()
         self.edit_package.setToolTip(tr('Physical package case code (e.g. 0603, SOIC-8)'))
@@ -167,10 +167,6 @@ class EditTab(QWidget):
 
         ds_widget = create_row_widget(self.edit_datasheet, self.fetch_ds_btn)
 
-        self.edit_odoo = QLineEdit()
-        self.edit_odoo.setPlaceholderText("")
-        self.edit_odoo.setToolTip(tr('Internal identifier for Odoo ERP integration (optional)'))
-        
         # Manufacturer + Fetch
         self.edit_mfr = QLineEdit()
         self.edit_mfr.setToolTip(tr('Name of the component manufacturer'))
@@ -201,7 +197,6 @@ class EditTab(QWidget):
 
         # Layout Order
         self.form_layout.addRow(tr('MPN / Part-Nr:'), mpn_widget)
-        self.form_layout.addRow(tr('JLC-Avbl.:'), jlc_widget)
         self.form_layout.addRow(tr('Reference:'), self.edit_ref)
         
         # Clickable Value Label
@@ -211,14 +206,29 @@ class EditTab(QWidget):
         self.lbl_value.clicked.connect(self._show_search_editor)
         self.form_layout.addRow(self.lbl_value, value_widget) 
         
-        self.form_layout.addRow(tr('Footprint:'), fp_widget)
-        self.form_layout.addRow(tr('Package:'), pkg_widget)
-        self.form_layout.addRow(tr('Datasheet:'), ds_widget)
-        self.form_layout.addRow(tr('Odoo ID:'), self.edit_odoo)
         self.form_layout.addRow(tr('Manufacturer:'), mfr_widget)
-        
+        self.form_layout.addRow(tr('Package:'), pkg_widget)
+        self.edit_desc = QTextEdit()
+        self.edit_desc.setFixedHeight(64)
+        self.edit_desc.setToolTip(tr('Functional description of the component'))
+        self.form_layout.addRow(tr('Description:'), self.edit_desc)
 
-        
+        sourcing_group = QGroupBox(tr('Sourcing'))
+        sourcing_form = QFormLayout(sourcing_group)
+        sourcing_form.setVerticalSpacing(8)
+        sourcing_form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        sourcing_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        sourcing_form.addRow(tr('JLC-Avbl.:'), jlc_widget)
+        sourcing_form.addRow(tr('Datasheet:'), ds_widget)
+        editor_layout.addWidget(sourcing_group)
+
+        geometry_group = QGroupBox(tr('Geometry'))
+        geometry_form = QFormLayout(geometry_group)
+        geometry_form.setVerticalSpacing(8)
+        geometry_form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        geometry_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        geometry_form.addRow(tr('Footprint:'), fp_widget)
+        editor_layout.addWidget(geometry_group)
         # Geometry Reference Row
         geo_layout = QGridLayout()
         self.btn_ref_sym = QPushButton(tr('Symbol'))
@@ -236,7 +246,7 @@ class EditTab(QWidget):
         
         for btn in [self.btn_ref_sym, self.btn_ref_fp, self.btn_ref_3d, self.btn_jlc_rot]:
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            btn.setStyleSheet("padding: 3px 5px;")
+            btn.setMinimumHeight(34)
         geo_layout.setHorizontalSpacing(4)
         
         self.btn_ref_sym.setEnabled(False)
@@ -250,27 +260,31 @@ class EditTab(QWidget):
         
         self._jlc_rotation_value = 0
         
-        self.form_layout.addRow(tr('Geometry Ref:'), geo_layout)
+        geometry_form.addRow(geo_layout)
         
         # Make all Form Labels BOLD
-        for i in range(self.form_layout.rowCount()):
-             item = self.form_layout.itemAt(i, QFormLayout.LabelRole)
-             if item and item.widget():
-                 item.widget().setStyleSheet("font-weight: bold;")
-
-        # Description (Moved here per request)
-        self.edit_desc = QTextEdit()
-        self.edit_desc.setPlaceholderText("")
-        self.edit_desc.setFixedHeight(64)
-        self.edit_desc.setToolTip(tr('Functional description of the component'))
-        desc_label = QLabel(tr('Description:'))
-        desc_label.setStyleSheet("font-weight: bold;")
-        self.form_layout.addRow(desc_label, self.edit_desc)
+        for form in (self.form_layout, sourcing_form, geometry_form):
+            for i in range(form.rowCount()):
+                item = form.itemAt(i, QFormLayout.LabelRole)
+                if item and item.widget() and item.widget() is not self.lbl_value:
+                    item.widget().setStyleSheet("font-weight: 600;")
+        labels = [form.itemAt(i, QFormLayout.LabelRole).widget()
+                  for form in (self.form_layout, sourcing_form, geometry_form)
+                  for i in range(form.rowCount())
+                  if form.itemAt(i, QFormLayout.LabelRole) and form.itemAt(i, QFormLayout.LabelRole).widget()]
+        label_width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(label_width)
+        row_buttons = (self.fetch_mpn_btn, self.add_unit_btn, self.fetch_mfr_btn,
+                       self.fetch_pkg_btn, self.fetch_ds_btn, self.fetch_jlc_btn, self.remap_btn)
+        button_width = max(button.sizeHint().width() for button in row_buttons)
+        for button in row_buttons:
+            button.setFixedWidth(max(120, button_width))
 
         # 3D Transform Group
         self.transform_group = QGroupBox(tr('3D Model Transform'))
         t_layout = QFormLayout(self.transform_group)
-        t_layout.setVerticalSpacing(4)
+        t_layout.setVerticalSpacing(8)
         t_layout.setRowWrapPolicy(QFormLayout.WrapLongRows)
         
         # Unit Conversion Tools (Moved to top per request)
@@ -332,7 +346,10 @@ class EditTab(QWidget):
         t_layout.addRow(l_off, off_layout)
         t_layout.addRow(l_rot, rot_layout)
         
-        self.form_layout.addRow(self.transform_group)
+        editor_layout.addWidget(self.transform_group)
+        editor_layout.addStretch(1)
+        for button in self.findChildren(QPushButton):
+            button.setMinimumHeight(34)
         
         editor_scroll = QScrollArea()
         editor_scroll.setWidgetResizable(True)
@@ -344,6 +361,7 @@ class EditTab(QWidget):
         self.status_label = QLabel("")
         layout.addWidget(self.status_label)
         self.save_btn = QPushButton(tr('Save Changes'))
+        self.save_btn.setMinimumHeight(38)
         self.save_btn.setEnabled(False)
         layout.addWidget(self.save_btn)
 
@@ -402,7 +420,6 @@ class EditTab(QWidget):
 
         self.add_unit_btn.clicked.connect(self._show_unit_dialog)
         self.remap_btn.clicked.connect(self._show_remapping_dialog)
-        self.pin_mode_btn.clicked.connect(self._show_pin_mode_dialog)
         self.search_clear_btn.clicked.connect(self.search_field.clear)
         self.search_unit_btn.clicked.connect(self._show_search_unit_dialog)
         
@@ -461,7 +478,6 @@ class EditTab(QWidget):
             "Package": self.edit_package.text().strip(),
             "Datasheet": self.edit_datasheet.text().strip(),
             "Description": self.edit_desc.toPlainText().strip(),
-            "Odoo-ID": self.edit_odoo.text().strip(),
             "Manufacturer": self.edit_mfr.text().strip()
         }
 
@@ -608,7 +624,6 @@ class EditTab(QWidget):
         self.edit_package.clear()
         self.edit_datasheet.clear()
         self.edit_desc.clear()
-        self.edit_odoo.clear()
         self.edit_mfr.clear()
         self._jlc_rotation_value = 0
         self.btn_jlc_rot.setEnabled(False)
@@ -619,7 +634,6 @@ class EditTab(QWidget):
         self.add_unit_btn.setEnabled(False)
         self.fetch_mfr_btn.setEnabled(False)
         self.remap_btn.setEnabled(False)
-        self.pin_mode_btn.setEnabled(False)
         self.btn_use_mm.setEnabled(False)
         self.btn_use_inch.setEnabled(False)
         
@@ -669,7 +683,6 @@ class EditTab(QWidget):
         self.edit_package.setText(props.get("Package", ""))
         self.edit_datasheet.setText(props.get("Datasheet", ""))
         self.edit_desc.setText(props.get("Description", ""))
-        self.edit_odoo.setText(props.get("Odoo-ID", ""))
         self.edit_mfr.setText(props.get("Manufacturer", ""))
 
         # Load FT Rotation Offset
@@ -721,7 +734,6 @@ class EditTab(QWidget):
         self.fetch_pkg_btn.setEnabled(True)
         self.fetch_ds_btn.setEnabled(True)
         self.remap_btn.setEnabled(True)
-        self.pin_mode_btn.setEnabled(True)
         self.btn_use_mm.setEnabled(self.unit_mode == "inch")
         self.btn_use_inch.setEnabled(self.unit_mode == "mm")
         
@@ -862,7 +874,7 @@ class EditTab(QWidget):
     def form_values(self):
         from PyQt5.QtWidgets import QLineEdit, QComboBox
         names = ("edit_mpn", "edit_jlc", "edit_ref", "edit_value", "edit_footprint",
-                 "edit_package", "edit_datasheet", "edit_mfr", "edit_desc", "edit_odoo")
+                 "edit_package", "edit_datasheet", "edit_mfr", "edit_desc")
         values = []
         for name in names:
             widget = getattr(self, name)
@@ -892,7 +904,6 @@ class EditTab(QWidget):
             "Datasheet": self.edit_datasheet.text().strip(),
             "Manufacturer": self.edit_mfr.text().strip(),
             "Description": self.edit_desc.toPlainText().strip(), # Changed to toPlainText
-            "Odoo-ID": self.edit_odoo.text().strip(),
             "FT Rotation Offset": str(int(self._jlc_rotation_value))
         }
         
@@ -938,7 +949,7 @@ class EditTab(QWidget):
 
         # Update List Item Data to reflect changes immediately
         # Update UserRole data so subsequent saves/edits are correct without reload
-        sym_data.update({"properties": new_props})
+        sym_data["properties"] = {**sym_data.get("properties", {}), **new_props}
         sym_data["mpn"] = new_props["MPN"]
         sym_data["lcsc"] = new_props["LCSC"] # Update LCSC if changed
         item.setData(Qt.UserRole, sym_data)

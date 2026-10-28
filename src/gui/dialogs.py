@@ -27,7 +27,7 @@ class ConfirmRemoveDialog(QDialog):
         layout.addWidget(prop_label)
         
         for k, v in symbol["properties"].items():
-            if k == "ApiumPartId":
+            if k in ("ApiumPartId", "Odoo-ID"):
                 continue
             layout.addWidget(QLabel(f'{display_name(k)}: {display_property_value(k, v)}'))
             
