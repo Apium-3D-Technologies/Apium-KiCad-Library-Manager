@@ -10,7 +10,11 @@ Select a library in Settings and open **Library Git Settings** to enable Git, ch
 
 With Git enabled, completed imports, edits, removals and geometry changes create local commits, including offline and in manual synchronization mode. Enabling Git also adds hidden `ApiumPartId` properties in a separate commit. Native KiCad files remain the source of truth. Remote changes are prepared in a detached temporary worktree; the application does not create user branches or force-push.
 
-The main toolbar provides **Pull updates** and **Push changes** for the selected library. Pull integrates remote changes without publishing yours. Push integrates first, then publishes. Automatic mode synchronizes all enabled, unpaused libraries while the app is open, after local GUI edits and every five minutes. Temporary network failures retry after one, five and fifteen minutes; other failures wait for a manual retry or a settings change.
+The main toolbar provides **Pull updates** and **Push changes** for the selected library, immediately to the left of the library selector. Pull integrates remote changes without publishing yours. Push integrates first, then publishes. Push text turns green when there are unpublished local commits; Pull text stays gray. Tooltips show the number of local and remote commits, and the library selector also shows both counts. Manual synchronization reports its progress and result in the status bar.
+
+**Remote check interval** in **Library Git Settings** sets the interval from 1 to 1440 minutes (default: five minutes). All enabled, unpaused libraries check remote updates while the app is open, including in manual mode. This background check fetches commit information without applying changes or publishing local commits. Failed checks keep the last known counts and add an explanation to the button tooltips. Automatic mode also synchronizes at this interval and after local GUI edits. Temporary network failures retry after one, five and fifteen minutes; other failures wait for a manual retry or a settings change.
+
+When Git is disabled, the selector says **Git disabled**, both synchronization buttons are disabled, and edits do not create Git commits. Existing uncommitted changes must be reviewed and committed with an external Git tool before enabling Git in an existing repository. A disabled Push button's tooltip explains the blocking condition.
 
 ## Resolve conflicts
 
