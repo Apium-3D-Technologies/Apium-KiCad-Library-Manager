@@ -11,6 +11,10 @@ from pathlib import Path
 import re
 import urllib.error
 import urllib.request
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
 
 from .svg_geometry import svg_paths
 
@@ -37,16 +41,43 @@ def safe_name(value):
 
 
 class EasyEDAClient:
+    _cache = OrderedDict()
+    _cache_lock = threading.Lock()
+    _cache_limit = 8 * 1024 * 1024
+
     def fetch(self, url):
+        # Validation and import often read the same component seconds apart.
+        # Cache only public API responses, never models, errors or credentials.
+        cacheable = url.startswith(API + '/')
+        if cacheable:
+            with self._cache_lock:
+                item = self._cache.get(url)
+                if item is not None and time.monotonic() - item[0] < 120:
+                    self._cache.move_to_end(url)
+                    return item[1]
+        result = self._fetch(url)
+        if cacheable and len(result) <= self._cache_limit:
+            with self._cache_lock:
+                self._cache[url] = (time.monotonic(), result)
+                self._cache.move_to_end(url)
+                while sum(len(item[1]) for item in self._cache.values()) > self._cache_limit:
+                    self._cache.popitem(last=False)
+        return result
+
+    def fetch_model(self, url):
+        # Optional geometry must not hold up the import for three 30s retries.
+        return self._fetch(url, timeout=10, attempts=1)
+
+    def _fetch(self, url, timeout=30, attempts=3):
         request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ApiumLibraryManager", "Accept": "application/json, */*"})
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
                     return response.read()
             except urllib.error.HTTPError as error:
-                if error.code not in (429, 500, 502, 503, 504) or attempt == 2: raise
+                if error.code not in (429, 500, 502, 503, 504) or attempt == attempts-1: raise
             except (urllib.error.URLError, TimeoutError):
-                if attempt == 2: raise
+                if attempt == attempts-1: raise
         raise RuntimeError(tr('Download failed'))
 
     def json(self, suffix):
@@ -260,14 +291,14 @@ def download_component(lcsc_number, output_dir, client=None):
     if not re.fullmatch(r"C\d+",lcsc_number,re.I): raise ValueError(tr('Invalid LCSC number'))
     references=client.json("/products/"+lcsc_number.upper()+"/svgs")
     if not isinstance(references,list) or len(references)<2: raise ValueError(tr('Component needs both symbol and footprint data'))
-    footprint_result,footprint_drawing=client.component(references[-1]["component_uuid"])
+    # Fetch independent drawings together; preserve source ordering for units.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        drawings = list(pool.map(client.component, [item['component_uuid'] for item in references]))
+    footprint_result,footprint_drawing=drawings[-1]
     fp=FootprintWriter(footprint_result,footprint_drawing).convert()
     head=footprint_drawing.get("head",{})
     datasheet=head.get("c_para",{}).get("link","")
-    symbol_refs=references[:-1]
-    units=[]
-    for reference in symbol_refs:
-        units.append(client.component(reference["component_uuid"]))
+    units=drawings[:-1]
     name=safe_name(units[0][0].get("title",lcsc_number))
     sym=SymbolWriter(name,"temp_footprint:"+fp.name,datasheet,lcsc_number)
     # EasyEDA multi-unit parts start with an aggregate representation.
@@ -282,7 +313,7 @@ def download_component(lcsc_number, output_dir, client=None):
         uuid=str(attrs.get("uuid",""))
         if not re.fullmatch(r"[A-Za-z0-9_-]+",uuid): raise ValueError(tr('Invalid STEP model identifier'))
         try:
-            model=client.fetch(STEP_BUCKET+"/"+uuid)
+            model=getattr(client, 'fetch_model', client.fetch)(STEP_BUCKET+"/"+uuid)
             if b"ISO-10303-21" not in model[:1024]: raise ValueError(tr('Response is not a STEP model'))
             folder=fp_dir/"packages3d"
             folder.mkdir(exist_ok=True)

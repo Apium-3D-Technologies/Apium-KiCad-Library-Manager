@@ -4,8 +4,10 @@ import sys
 import tempfile
 import unittest
 import json
+import io
+from unittest.mock import patch
 
-from apium_lib.easyeda_importer import download_component, FootprintWriter, SymbolWriter
+from apium_lib.easyeda_importer import download_component, FootprintWriter, SymbolWriter, EasyEDAClient, API
 from apium_lib.svg_geometry import svg_paths
 from apium_lib.symbol_parser import SymbolParser
 from apium_lib.footprint_parser import FootprintParser
@@ -29,6 +31,84 @@ class FakeClient:
     def fetch(self,url):return b"ISO-10303-21;\nEND-ISO-10303-21;"
 
 class ImporterTests(unittest.TestCase):
+    def test_independent_drawings_download_concurrently_in_source_order(self):
+        import threading
+        barrier = threading.Barrier(2)
+        class ConcurrentClient(FakeClient):
+            def component(self, uuid):
+                barrier.wait(timeout=3)
+                return super().component(uuid)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(download_component('C1234', folder, ConcurrentClient()))
+            self.assertIn('(pin input', (Path(folder)/'symbol/temp_symbol.kicad_sym').read_text())
+
+    def test_metadata_cache_has_a_byte_budget(self):
+        EasyEDAClient._cache.clear()
+        with patch.object(EasyEDAClient, '_cache_limit', 64), \
+             patch.object(EasyEDAClient, '_fetch', return_value=b'x'*32) as fetch:
+            for suffix in ('one', 'two', 'three', 'one'):
+                EasyEDAClient().fetch(API + '/' + suffix)
+            self.assertEqual(fetch.call_count, 4)
+            self.assertLessEqual(sum(len(item[1]) for item in EasyEDAClient._cache.values()), 64)
+        EasyEDAClient._cache.clear()
+
+    def test_reference_import_does_not_download_unused_target_geometry(self):
+        from apium_lib import config
+        from apium_lib.part_processor import process_part
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'Test.pretty').mkdir()
+            (root/'Test.kicad_sym').write_text('(kicad_symbol_lib)')
+            library = config.LibraryPaths.discover(root)
+            temp = root/'download'
+            def download(number, output):
+                (output/'symbol').mkdir(parents=True)
+                (output/'symbol/temp_symbol.kicad_sym').write_text('(kicad_symbol_lib)')
+                return True
+            with config.library_scope(library), patch.dict(os.environ, {'APIUM_MANAGER_STATE_ROOT': str(root/'state')}), \
+                 patch('apium_lib.part_processor.import_component', side_effect=download) as fetch, \
+                 patch('apium_lib.part_processor.copy_footprint', return_value='Test:New'), \
+                 patch('apium_lib.part_processor.merge_symbol_into_library', return_value=True), \
+                 patch('apium_lib.part_processor.copy_3d_model', return_value=False):
+                success, _ = process_part('C1234', temp, ref_symbol='C5678', ref_footprint='C5678',
+                                          part_info={'mpn': 'New'}, value_override='New')
+                self.assertTrue(success)
+                self.assertEqual([call.args[0] for call in fetch.call_args_list], ['C5678'])
+
+    def test_public_metadata_is_reused_but_models_are_not_cached(self):
+        EasyEDAClient._cache.clear()
+        calls = []
+        def response(request, **kwargs):
+            calls.append((request.full_url, kwargs))
+            return io.BytesIO(b'{"success":true,"result":[]}')
+        with patch('apium_lib.easyeda_importer.urllib.request.urlopen', side_effect=response):
+            EasyEDAClient().fetch(API + '/products/C1234/svgs')
+            EasyEDAClient().fetch(API + '/products/C1234/svgs')
+            EasyEDAClient().fetch_model('https://modules.easyeda.com/model')
+            EasyEDAClient().fetch_model('https://modules.easyeda.com/model')
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[-1][1]['timeout'], 10)
+        EasyEDAClient._cache.clear()
+
+    def test_expired_metadata_is_refetched(self):
+        EasyEDAClient._cache.clear()
+        with patch('apium_lib.easyeda_importer.time.monotonic', return_value=0), \
+             patch.object(EasyEDAClient, '_fetch', return_value=b'old'):
+            EasyEDAClient().fetch(API + '/test')
+        with patch('apium_lib.easyeda_importer.time.monotonic', return_value=121), \
+             patch.object(EasyEDAClient, '_fetch', return_value=b'new') as fetch:
+            self.assertEqual(EasyEDAClient().fetch(API + '/test'), b'new')
+            fetch.assert_called_once()
+        EasyEDAClient._cache.clear()
+
+    def test_optional_model_failure_is_not_retried(self):
+        import urllib.error
+        with patch('apium_lib.easyeda_importer.urllib.request.urlopen', side_effect=urllib.error.URLError('offline')) as fetch:
+            with self.assertRaises(urllib.error.URLError):
+                EasyEDAClient().fetch_model('https://modules.easyeda.com/model')
+            fetch.assert_called_once()
+
     def test_validator_uses_native_client_and_pad_number_field(self):
         self.assertTrue(validate_footprint("C1234", FakeClient())["valid"])
         class Unnamed(FakeClient):

@@ -36,6 +36,7 @@ class GitService:
     def __init__(self, library):
         self.library = library
         self.backend = GitBackend(library.git.executable)
+        self._lfs_available = False
 
     def lfs_needed(self):
         result = self.backend.run(self.library.root, "ls-files", "-z")
@@ -52,7 +53,9 @@ class GitService:
 
     def check_lfs(self, hydrate=False, interactive=False):
         if self.lfs_needed():
-            if not self.backend.capabilities(self.library.root)["lfs"]:
+            if not self._lfs_available:
+                self._lfs_available = bool(self.backend.capabilities(self.library.root)["lfs"])
+            if not self._lfs_available:
                 raise GitError("missing_lfs", "Git LFS is required for this library")
             if hydrate:
                 self.backend.run(self.library.root, "lfs", "install", "--local")

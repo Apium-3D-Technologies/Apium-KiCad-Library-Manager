@@ -86,10 +86,11 @@ def process_part(
         # Default source is lcsc_number (Target)
         # If specific refs are provided, we need those too.
         
-        parts_to_download = {lcsc_number}
-        if ref_symbol: parts_to_download.add(ref_symbol)
-        if ref_footprint: parts_to_download.add(ref_footprint)
-        if ref_model: parts_to_download.add(ref_model)
+        parts_to_download = {
+            ref_symbol or lcsc_number,
+            ref_footprint or lcsc_number,
+            ref_model or ref_footprint or lcsc_number,
+        }
         
         # Download each required part into its own subfolder to avoid collisions
         for part in parts_to_download:
