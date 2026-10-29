@@ -107,6 +107,28 @@ class AddPartWorker(QThread):
             except Exception as e:
                 logging.warning('Failed to cleanup temp dir: {p0}'.format(p0=e))
 
+class ManualImportWorker(QThread):
+    finished = pyqtSignal(bool, str)
+
+    def __init__(self, data):
+        super().__init__()
+        self.library = config.get_library()
+        self.data = {**data, "metadata": dict(data["metadata"])}
+
+    @config.library_worker
+    def run(self):
+        import re
+        from ..library_ops import import_manual_part
+        try:
+            data = self.data
+            part_id = re.sub(r"[^\w\-]", "_", data["metadata"]["MPN"])
+            success = import_manual_part(Path(data["symbol"]), Path(data["footprint"]),
+                Path(data["model"]) if data["model"] else None, part_id, data["metadata"])
+            self.finished.emit(bool(success), part_id)
+        except Exception as error:
+            self.finished.emit(False, str(error))
+
+
 class UpdateGeometryWorker(QThread):
     finished = pyqtSignal(bool, str)
     log_message = pyqtSignal(str)

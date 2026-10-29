@@ -14,7 +14,7 @@ from ... import config
 from ...library_ops import parse_symbols_from_library
 from ..utils import ClickableLabel
 from ..dialogs import ReferenceSelectionDialog, UnitKeypadDialog
-from ..workers import SearchWorker, AddPartWorker
+from ..workers import SearchWorker, AddPartWorker, ManualImportWorker
 from ...utils import extract_lcsc_number
 from PyQt5.QtCore import pyqtSignal
 
@@ -723,52 +723,14 @@ class AddTab(QWidget):
 
     def _show_manual_import_dialog(self):
         from ..dialogs import ManualImportDialog
-        from ...library_ops import import_manual_part
-        from pathlib import Path
         
         dlg = ManualImportDialog(self)
         if dlg.exec_():
-            data = dlg.get_data()
-            
-            # Show progress
             self._set_controls_enabled(False)
             self._set_status(tr('Importing manual part...'), 'info')
             self._show_progress(True)
-            self.progress.setRange(0, 0) # Indeterminate
-            
-            # Run in main thread for simplicity (or can use worker if needed)
-            # Since copy ops are fast, main thread is likely OK for now.
-            # But let's process events to show UI update
-            from PyQt5.QtWidgets import QApplication
-            library = config.get_library()
-            self._library_operation_active = True
-            QApplication.processEvents()
-
-            try:
-                sym_path = Path(data["symbol"])
-                fp_path = Path(data["footprint"])
-                model_path = Path(data["model"]) if data["model"] else None
-                
-                # Generate ID (MPN safe)
-                part_id = data["metadata"]["MPN"]
-                # Sanitize ID
-                import re
-                part_id = re.sub(r"[^\w\-]", "_", part_id)
-                
-                with config.library_scope(library):
-                    success = import_manual_part(
-                        sym_path, fp_path, model_path, part_id, data["metadata"]
-                    )
-                
-                if success:
-                    self._set_status(tr('Successfully manually imported: {p0}', p0=part_id), 'success')
-                    self.component_added.emit(part_id, False)
-                else:
-                    self._set_status(tr('Failed to import {p0}', p0=part_id), 'error')
-                    
-            except Exception as e:
-                self._set_status(tr('Error during import: {p0}', p0=e), 'error')
-                
-            self._library_operation_active = False
-            self._show_progress(False)
-            self._set_controls_enabled(True)
+            self.progress.setRange(0, 0)
+            self._edit_requested = False
+            self.worker = ManualImportWorker(dlg.get_data())
+            self.worker.finished.connect(self._on_add_complete)
+            self.worker.start()
