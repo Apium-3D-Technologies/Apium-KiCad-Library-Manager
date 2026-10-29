@@ -97,18 +97,40 @@ class LibraryPaths:
         return cls(data["name"], *(Path(data[key]).expanduser().resolve() for key in ("root", "symbols", "footprints", "models")), data["model_variable"], GitSettings(**data.get("git", {})))
 
 
+AI_MODELS = ("gpt-5.4-mini", "gpt-5.5")
+AI_REASONING = ("none", "low", "medium", "high", "xhigh")
+
+
+@dataclass(frozen=True)
+class AISettings:
+    auto_match_pin_modes: bool = False
+    model: str = "gpt-5.4-mini"
+    reasoning_effort: str = "medium"
+    minimum_confidence: int = 95
+
+    def validate(self):
+        if type(self.auto_match_pin_modes) is not bool:
+            raise ValueError("Invalid AI automatic matching setting")
+        if self.model not in AI_MODELS or self.reasoning_effort not in AI_REASONING:
+            raise ValueError("Unsupported AI model or reasoning effort")
+        if type(self.minimum_confidence) is not int or not 0 <= self.minimum_confidence <= 100:
+            raise ValueError("Minimum AI confidence must be between 0 and 100 percent")
+
+
 @dataclass
 class AppSettings:
     language: str = "English"
     dark_mode: bool = True
     libraries: list = field(default_factory=list)
     active_root: str = ""
+    ai: AISettings = field(default_factory=AISettings)
 
     @property
     def active_library(self):
         return next((library for library in self.libraries if str(library.root) == self.active_root), self.libraries[0] if self.libraries else None)
 
     def validate(self):
+        self.ai.validate()
         if self.language not in LANGUAGES:
             raise ValueError(tr("Select a supported language."))
         roots, names = set(), set()
@@ -152,6 +174,7 @@ class SettingsStore:
             language=data.get("language", "English"), dark_mode=bool(data.get("dark_mode", True)),
             libraries=[LibraryPaths.from_dict(item) for item in data.get("libraries", [])],
             active_root=data.get("active_root", ""),
+            ai=AISettings(**data.get("ai", {})),
         )
         if settings.language not in LANGUAGES: settings.language = "English"
         return settings
@@ -160,7 +183,8 @@ class SettingsStore:
         settings.validate()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"version": 2, "language": settings.language, "dark_mode": settings.dark_mode,
-                   "active_root": settings.active_root, "libraries": [lib.to_dict() for lib in settings.libraries]}
+                   "active_root": settings.active_root, "libraries": [lib.to_dict() for lib in settings.libraries],
+                   "ai": asdict(settings.ai)}
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as stream:
