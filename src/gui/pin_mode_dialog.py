@@ -16,6 +16,9 @@ from ..pin_modes import build_research_prompt
 from ..sexpr import parse
 from ..symbol_parser import PIN_MODES, SymbolParser, SymbolPin
 from .graphics_items import SymbolPinItem, ZoomableView
+from ..ai_pin_matching import AIPinMatchingService, api_error
+from ..pin_mode_matching import component_kind
+from .ai_tasks import BackgroundTask, cancel_task, part_key, part_pending, settings_for
 
 
 HELP_TEXT = {
@@ -70,6 +73,8 @@ class PinModeMatchingDialog(QDialog):
         self.combos = {}
         self._updating = False
         self.saved = False
+        self._ai_task = None
+        self.ai_result = None
         self.setWindowTitle(tr("Pin Mode Matching"))
         self.resize(1100, 850)
         self.setMinimumSize(800, 600)
@@ -179,6 +184,16 @@ class PinModeMatchingDialog(QDialog):
         self.status_label.setWordWrap(True)
         self.status_label.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status_label)
+        self.ai_info = QTextBrowser()
+        self.ai_info.setMaximumHeight(140)
+        self.ai_info.hide()
+        layout.addWidget(self.ai_info)
+        self.ai_sources = QTextBrowser()
+        self.ai_sources.setMaximumHeight(70)
+        self.ai_sources.setOpenExternalLinks(True)
+        self.ai_sources.document().setDefaultStyleSheet("a { color: " + link_color(self) + "; }")
+        self.ai_sources.hide()
+        layout.addWidget(self.ai_sources)
         actions = QHBoxLayout()
         self.copy_button = QPushButton(tr("Copy LLM Prompt"))
         self.copy_button.clicked.connect(self.copy_prompt)
@@ -189,6 +204,10 @@ class PinModeMatchingDialog(QDialog):
         self.save_button.setEnabled(bool(self.snapshot.pins))
         self.save_button.setDefault(False)
         actions.addWidget(self.copy_button)
+        self.ai_button = QPushButton(tr("Ask ChatGPT"))
+        self.ai_button.setEnabled(bool(self.snapshot.pins))
+        self.ai_button.clicked.connect(self.ask_chatgpt)
+        actions.addWidget(self.ai_button)
         actions.addStretch()
         actions.addWidget(self.reset_button)
         actions.addWidget(self.save_button)
@@ -295,24 +314,112 @@ class PinModeMatchingDialog(QDialog):
             self.table.item(row, 3).setText(tr("Select a component category to see recommendations."))
             self.table.setRowHeight(row, 45)
         self.status_label.clear()
+        self.ai_info.clear()
+        self.ai_info.hide()
+        self.ai_sources.clear()
+        self.ai_sources.hide()
+        self.ai_result = None
         self._update_count()
 
     def copy_prompt(self):
         QApplication.clipboard().setText(build_research_prompt(self.snapshot, self.selected_modes))
         self.status_label.setText(tr("English research prompt copied to the clipboard."))
 
+    def ask_chatgpt(self):
+        if self._ai_task is not None:
+            return
+        key = part_key(self.library, self.snapshot.name) if self.library is not None else ("staging", id(self))
+        if part_pending(key):
+            self.ai_info.setPlainText(tr("AI matching is already running for this part."))
+            self.ai_info.show()
+            return
+        settings = settings_for(self)
+        modes = dict(self.selected_modes)
+        service = AIPinMatchingService()
+        self.ai_info.setPlainText(tr("Researching pin functions with OpenAI..."))
+        self.ai_info.show()
+        self.ai_button.setEnabled(False)
+        self.save_button.setEnabled(False)
+        self.reset_button.setEnabled(False)
+        self._ai_task = BackgroundTask(lambda: service.match(self.snapshot, settings, modes),
+                                       self, self._ai_completed, key=key)
+        self._ai_task.finished.connect(self._ai_finished)
+        self._ai_task.start()
+
+    def _ai_completed(self, result, error):
+        self.apply_ai_result(api_error(error) if error else result)
+
+    def _ai_finished(self):
+        self._ai_task = None
+        self.ai_button.setEnabled(bool(self.snapshot.pins))
+        self.save_button.setEnabled(bool(self.snapshot.pins))
+        self.reset_button.setEnabled(True)
+
+    def apply_ai_result(self, result, threshold=None):
+        """Prefill only; neither accept the dialog nor write the library."""
+        self.ai_result = result
+        category = component_kind(self.snapshot.metadata, self.snapshot.pins)
+        self.auto_match(category if category in CATEGORIES else "IC")
+        for row, pin in enumerate(self.snapshot.pins):
+            suggestion = result.suggestions.get(pin.identity)
+            if suggestion is None:
+                continue
+            if pin.identity not in self.manual:
+                self._set_mode(pin.identity, suggestion.mode)
+            widget = self.table.cellWidget(row, 3)
+            if widget is not None:
+                widget.hide()
+            self.table.removeCellWidget(row, 3)
+            self.table.item(row, 3).setText(suggestion.reason +
+                (" " + tr("Manual selection retained.") if pin.identity in self.manual else ""))
+            self.table.item(row, 3).setToolTip(suggestion.reason)
+            self.table.setRowHeight(row, 65)
+        threshold = settings_for(self).minimum_confidence if threshold is None else threshold
+        lines = []
+        if result.confidence is not None:
+            lines.append(tr("AI confidence (model estimate): {value}%", value=result.confidence))
+        if result.confidence_reason:
+            lines.append(result.confidence_reason)
+        reasons = result.review_reasons(threshold, translate=True)
+        if reasons:
+            lines.append(tr("Automatic matching requires review:") + "\n" + "\n".join(tr(r) for r in reasons))
+        else:
+            lines.append(tr("Review the suggestions, then Save / Apply to accept them."))
+        self.ai_info.setPlainText("\n".join(lines))
+        self.ai_info.show()
+        self.ai_sources.setHtml(" · ".join("<a href='" + escape(source["url"], quote=True) + "'>" +
+                                            escape(source["title"]) + "</a>" for source in result.sources))
+        self.ai_sources.setVisible(bool(result.sources))
+        self._update_count()
+
     def save(self):
         changes = {p.identity: self.selected_modes[p.identity] for p in self.snapshot.pins
                    if self.selected_modes[p.identity] != p.mode}
         try:
-            if self.library is not None:
-                update_symbol_pin_modes(self.library, self.snapshot.name, changes, self.snapshot.file_hash)
+            if self.library is not None and changes:
+                from .git_dialogs import OperationDialog
+                def write_modes():
+                    try:
+                        update_symbol_pin_modes(self.library, self.snapshot.name, changes, self.snapshot.file_hash)
+                    except Exception as error:
+                        return error
+                operation = OperationDialog(tr("Saving pin modes..."),
+                    write_modes, self)
+                operation.exec_()
+                if not operation.successful:
+                    return
+                if isinstance(operation.result_value, Exception):
+                    raise operation.result_value
         except Exception as error:
             self.status_label.setText(tr(str(error)))
             QMessageBox.warning(self, tr("Could not save pin modes"), tr(str(error)))
             return
         self.saved = True
         self.accept()
+
+    def done(self, result):
+        cancel_task(self._ai_task)
+        super().done(result)
 
     def _render_preview(self, *_):
         if not hasattr(self, "scene"):
