@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor
-from PyQt5.QtCore import Qt, QSize, QThread
+from PyQt5.QtCore import Qt, QSize, QThread, QTimer
 from PyQt5.QtWidgets import QMainWindow, QTabWidget, QApplication, QComboBox, QToolButton, QWidget, QHBoxLayout, QDialog, QLabel, QMessageBox
 
 from .tabs.add_tab import AddTab
@@ -95,6 +95,8 @@ class ApiumLibraryManager(QMainWindow):
         self._refresh_library()
         from .git_controller import GitController
         self.git_controller = GitController(self)
+        from .ai_imports import AIImportCoordinator
+        self.ai_imports = AIImportCoordinator(self)
         self.git_controller.update_controls()
 
     def _create_widgets(self):
@@ -171,6 +173,10 @@ class ApiumLibraryManager(QMainWindow):
 
     def _handle_component_added(self, part_id: str, edit_requested: bool):
         """Handle component added event from Add Tab."""
+        library = getattr(self.add_tab, 'completed_add_library', None) or self.settings.active_library
+        if library is not None and self.settings.ai.auto_match_pin_modes:
+            self.ai_imports.start(library, part_id, edit_requested)
+            return
         if not edit_requested:
             if hasattr(self, 'git_controller'):
                 self.git_controller.local_changed()
@@ -411,6 +417,8 @@ class ApiumLibraryManager(QMainWindow):
         self.library_selector.blockSignals(False)
 
     def _busy(self):
+        if hasattr(self, "ai_imports") and self.ai_imports.writing:
+            return True
         if hasattr(self, "git_controller") and self.git_controller.task:
             return True
         for tab in (self.add_tab, self.edit_tab, self.remove_tab):
@@ -527,6 +535,16 @@ class ApiumLibraryManager(QMainWindow):
         if not self._confirm_draft():
             event.ignore()
             return
+        from .ai_tasks import live_tasks, cancel_task
+        if live_tasks():
+            self.ai_imports.stop()
+            for task in live_tasks():
+                cancel_task(task)
+            self.statusBar().showMessage(tr('Finishing background tasks before closing...'))
+            event.ignore()
+            QTimer.singleShot(100, self.close)
+            return
         if hasattr(self, "git_controller"):
             self.git_controller.stop()
+        self.ai_imports.stop()
         super().closeEvent(event)

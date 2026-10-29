@@ -78,6 +78,13 @@ class GitController(QObject):
             return
         if self.task or self.probe_task or not self.queue or self.window._busy():
             return
+        # Research never holds the repository lock; defer only its library's sync.
+        for _ in range(len(self.queue)):
+            if not self._ai_pending(self.queue[0][0]):
+                break
+            self.queue.rotate(-1)
+        else:
+            return
         library,publish,manual,decisions = self.queue.popleft()
         # Frozen config may have changed while a task waited in the queue.
         library = next((item for item in self.window.settings.libraries if item.root == library.root),None)
@@ -157,7 +164,7 @@ class GitController(QObject):
         if self.stopping:
             return
         key = str(library.root)
-        if self.probe_task or self.task or self.window._busy() or time.monotonic() < self.availability_due.get(key,0):
+        if self.probe_task or self.task or self.window._busy() or self._ai_pending(library) or time.monotonic() < self.availability_due.get(key,0):
             return
         self.availability_due[key] = time.monotonic()+10
         fetch_remote = not library.git.paused and time.monotonic() >= self.remote_due.get(key,0)
@@ -240,7 +247,7 @@ class GitController(QObject):
         if enabled and not pending:
             self.probe_availability(library)
         available = self.availability.get(str(library.root),{}) if library else {}
-        busy = working or self.window._busy()
+        busy = working or self.window._busy() or (enabled and self._ai_pending(library))
         draft = self.form_open()
         for name in ("pull_button","push_button"):
             getattr(self.window,name).toolbar_action.setVisible(True)
@@ -282,8 +289,12 @@ class GitController(QObject):
         if pending:
             self.window.add_tab.setEnabled(False)
 
-    def local_changed(self):
-        library = self.active()
+    def _ai_pending(self, library):
+        coordinator = getattr(self.window, "ai_imports", None)
+        return bool(coordinator and coordinator.pending(library))
+
+    def local_changed(self, library=None):
+        library = library or self.active()
         if library and library.git.enabled:
             self.availability_epoch += 1
             self.availability.pop(str(library.root),None)
