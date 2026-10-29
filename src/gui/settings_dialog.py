@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 from .. import config
+from .ai_settings import AISettingsGroup
 
 
 class ThemeSwitch(QAbstractButton):
@@ -67,6 +68,8 @@ class SettingsDialog(QDialog):
         self._update_theme_label(settings.dark_mode)
         form.addRow(tr('Theme:'), theme_row)
         layout.addWidget(preferences)
+        self.ai_group = AISettingsGroup(settings.ai, self)
+        layout.addWidget(self.ai_group)
         label = QLabel(tr('Register library folders here, then select the active library in the main window.\nConfigure the KiCad path variable in KiCad to point to the library folder.'))
         label.setWordWrap(True)
         layout.addWidget(label)
@@ -147,14 +150,30 @@ class SettingsDialog(QDialog):
             values = [self.table.item(row, col).text().strip() for col in range(self.table.columnCount())]
             root = str(Path(values[1]).expanduser().resolve())
             libraries.append(config.LibraryPaths(values[0], *(Path(value).expanduser().resolve() for value in values[1:5]), values[5], self.git_settings.get(root, config.GitSettings())))
-        settings = config.AppSettings(self.language.currentData(), self.theme_switch.isChecked(), libraries, self.settings.active_root)
+        settings = config.AppSettings(self.language.currentData(), self.theme_switch.isChecked(), libraries,
+                                      self.settings.active_root, self.ai_group.read_settings())
         settings.validate()
         return settings
 
     def accept(self):
+        if self.ai_group.busy:
+            return
         try:
             self.result_settings = self.read_settings()
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, tr('Invalid Settings'), str(error))
             return
+        self.ai_group.save_key(self._key_saved)
+
+    def _key_saved(self, error):
+        if error:
+            QMessageBox.warning(self, tr('Invalid Settings'), tr(str(error)))
+            return
+        self.ai_group.stop()
         super().accept()
+
+    def reject(self):
+        if self.ai_group.saving_key:
+            return
+        self.ai_group.stop()
+        super().reject()
