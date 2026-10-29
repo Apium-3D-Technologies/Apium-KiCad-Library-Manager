@@ -27,6 +27,7 @@ Installing the package also provides `apium-library-manager` and `apium-add-part
 - [How to Add Parts](docs/how-to-add-parts.md)
 - [How to Edit Parts](docs/how-to-edit-parts.md)
 - [How to Change/Remap Pins and Pads](docs/how-to-change-remap-pins-and-pads.md)
+- [OpenAI Pin Matching](docs/ai-pin-matching.md)
 - [How to Use the Git integration](docs/how-to-use-git-integration.md)
 - [Language Settings and Translations](docs/language-settings.md)
 
