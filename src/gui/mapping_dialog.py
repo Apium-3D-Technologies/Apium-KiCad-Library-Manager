@@ -209,7 +209,7 @@ class PadMappingDialog(QDialog):
         """Parse symbol and footprint, populate scenes and table."""
         # 1. Symbol
         s_parser = SymbolParser(self.symbol_body)
-        sym_data = s_parser.parse()
+        sym_data = s_parser.parse().for_scene()
         self.symbol_pins_list = sym_data.pins
         self._populate_symbol_scene(sym_data)
         

@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import List, Tuple, Optional
 
 PIN_MODES = (
@@ -42,6 +42,15 @@ class SymbolData:
     rectangles: List[SymbolRect] = field(default_factory=list)
     lines: List[SymbolLine] = field(default_factory=list)
     circles: List[SymbolCircle] = field(default_factory=list)
+
+    def for_scene(self):
+        """KiCad uses Y up; Qt scenes use Y down. Keep parser data native."""
+        point = lambda p: (p[0], -p[1])
+        return SymbolData(
+            [replace(pin, y=-pin.y) for pin in self.pins],
+            [SymbolRect(point(rect.start), point(rect.end)) for rect in self.rectangles],
+            [SymbolLine([point(p) for p in line.points]) for line in self.lines],
+            [SymbolCircle(point(circle.center), circle.radius) for circle in self.circles])
 
 class SymbolParser:
     """
@@ -90,14 +99,57 @@ class SymbolParser:
             circle = self._parse_circle(self.body, match.start())
             if circle:
                 data.circles.append(circle)
+
+        for match in re.finditer(r'\(arc\s+', self.body):
+            line = self._parse_arc(self.body, match.start())
+            if line:
+                data.lines.append(line)
                 
         return data
+
+    def _parse_arc(self, text, start):
+        """Tessellate a native three-point KiCad arc for both Qt previews."""
+        import math
+        from .sexpr import parse
+        root = parse(self._extract_sexpr(text, start))
+        points = {node.kind: (float(node.value()), float(node.value(2)))
+                  for node in root.children if node.kind in ('start', 'mid', 'end')}
+        if set(points) != {'start', 'mid', 'end'}:
+            return None
+        a, b, c = (points[key] for key in ('start', 'mid', 'end'))
+        ax, ay = a; bx, by = b; cx, cy = c
+        divisor = 2 * (ax*(by-cy) + bx*(cy-ay) + cx*(ay-by))
+        if abs(divisor) < 1e-12:
+            return SymbolLine([a, b, c])
+        aa, bb, cc = ax*ax+ay*ay, bx*bx+by*by, cx*cx+cy*cy
+        ox = (aa*(by-cy)+bb*(cy-ay)+cc*(ay-by))/divisor
+        oy = (aa*(cx-bx)+bb*(ax-cx)+cc*(bx-ax))/divisor
+        first, middle, last = (math.atan2(y-oy, x-ox) for x,y in (a,b,c))
+        sweep = (last-first) % (2*math.pi)
+        if (middle-first) % (2*math.pi) > sweep:
+            sweep -= 2*math.pi
+        radius = math.hypot(ax-ox, ay-oy)
+        result = [(ox+radius*math.cos(first+sweep*i/64), oy+radius*math.sin(first+sweep*i/64)) for i in range(65)]
+        result[0], result[-1] = a, c
+        return SymbolLine(result)
 
     def _extract_sexpr(self, text, start):
         """Helper to extract balanced parenthesis block."""
         parens = 0
         end = -1
+        quoted = escaped = False
         for i in range(start, len(text)):
+            if escaped:
+                escaped = False
+                continue
+            if text[i] == '\\' and quoted:
+                escaped = True
+                continue
+            if text[i] == '"':
+                quoted = not quoted
+                continue
+            if quoted:
+                continue
             if text[i] == '(': parens += 1
             elif text[i] == ')':
                 parens -= 1
@@ -109,32 +161,18 @@ class SymbolParser:
 
     def _parse_pin(self, text, start) -> Optional[SymbolPin]:
         content = self._extract_sexpr(text, start)
-        if not content: return None
-        
-        # Extract at
-        at_m = re.search(r'\(at\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)', content)
-        x, y, r = 0.0, 0.0, 0.0
-        if at_m:
-            x, y, r = float(at_m.group(1)), float(at_m.group(2)), float(at_m.group(3))
-            
-        # Extract length
-        len_m = re.search(r'\(length\s+([-\d\.]+)\)', content)
-        length = float(len_m.group(1)) if len_m else 2.54
-        
-        # Extract name
-        name_m = re.search(r'\(name\s+"([^"]*)"', content)
-        name = name_m.group(1) if name_m else "?"
-        
-        # Extract number
-        num_m = re.search(r'\(number\s+"([^"]+)"', content)
-        num = num_m.group(1) if num_m else "?"
-        
-        # Type
-        # (pin TYPE SHAPE ...) -> 2nd token
-        tokens = content.split()
-        ptype = tokens[1] if len(tokens) > 1 else "passive"
-        
-        return SymbolPin(num, name, x, y, r, length, "", ptype)
+        if not content:
+            return None
+        from .sexpr import parse
+        node = parse(content)
+        children = {child.kind: child for child in node.children}
+        at = children.get('at')
+        x, y, rotation = (tuple(float(at.value(i)) for i in (1, 2, 3))
+                          if at is not None else (0.0, 0.0, 0.0))
+        length = float(children['length'].value()) if 'length' in children else 2.54
+        name = children['name'].value() if 'name' in children else '?'
+        number = children['number'].value() if 'number' in children else '?'
+        return SymbolPin(number, name, x, y, rotation, length, '', node.value())
 
     def _parse_rect(self, text, start) -> Optional[SymbolRect]:
         content = self._extract_sexpr(text, start)
@@ -155,13 +193,12 @@ class SymbolParser:
         content = self._extract_sexpr(text, start)
         if not content: return None
         
-        # (pts (xy X Y) (xy X Y) ...)
-        pts_m = re.search(r'\(pts\s+(.*?)\)(?:\s+\(stroke|\))', content, re.DOTALL) # Capture content inside pts
-        if not pts_m: return None
-        
-        points = []
-        for xy in re.finditer(r'\(xy\s+([-\d\.]+)\s+([-\d\.]+)\)', pts_m.group(1)):
-            points.append((float(xy.group(1)), float(xy.group(2))))
+        from .sexpr import parse
+        root = parse(content)
+        pts = next((node for node in root.children if node.kind == 'pts'), None)
+        if pts is None:
+            return None
+        points = [(float(node.value()), float(node.value(2))) for node in pts.children if node.kind == 'xy']
             
         if points:
             return SymbolLine(points)

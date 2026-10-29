@@ -328,7 +328,7 @@ class PinModeMatchingDialog(QDialog):
             match = re.search(r"_(\d+)_(\d+)$", node.value())
             if match and int(match[1]) in (0, unit) and int(match[2]) in (0, style):
                 fragments.append(self.snapshot.body[node.start:node.end])
-        data = SymbolParser('(symbol "preview" ' + " ".join(fragments) + ')').parse()
+        data = SymbolParser('(symbol "preview" ' + " ".join(fragments) + ')').parse().for_scene()
         self.scene.clear()
         self.pin_items.clear()
         pen = QPen(QColor("#8B0000"), 0.25)
@@ -348,7 +348,7 @@ class PinModeMatchingDialog(QDialog):
         for pin in self.snapshot.pins:
             if pin.unit not in (0, unit) or pin.body_style not in (0, style):
                 continue
-            item = SymbolPinItem(SymbolPin(pin.number, pin.name, pin.x, pin.y, pin.rotation, pin.length, "", pin.mode))
+            item = SymbolPinItem(SymbolPin(pin.number, pin.name, pin.x, -pin.y, pin.rotation, pin.length, "", pin.mode))
             item.setFlag(QGraphicsItem.ItemIsSelectable, True)
             item.setToolTip(pin.number + ": " + pin.name)
             self.scene.addItem(item)
@@ -356,7 +356,7 @@ class PinModeMatchingDialog(QDialog):
             label = self.scene.addSimpleText(pin.number + " · " + pin.name)
             label.setBrush(QBrush(QColor("black")))
             label.setScale(0.055)
-            label.setPos(pin.x, pin.y - 1.5)
+            label.setPos(pin.x, -pin.y - 1.5)
         self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-2000, -2000, 2000, 2000))
         self._highlight()
         QTimer.singleShot(0, self._fit)
