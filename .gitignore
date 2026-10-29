@@ -22,6 +22,7 @@
 !/scripts/build.ps1
 !/scripts/build.sh
 !/scripts/update_search_keywords.py
+!/scripts/check_ai_pin_matching.py
 
 # Icons and other application resources live here exclusively.
 !/resource/**
