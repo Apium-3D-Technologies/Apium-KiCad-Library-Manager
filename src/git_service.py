@@ -68,13 +68,47 @@ class GitService:
                         if stream.read(100).startswith(b"version https://git-lfs.github.com/spec/"):
                             raise GitError("lfs_objects", "Git LFS files are missing; download them before continuing")
 
-    def preflight(self):
+    def preflight(self, allow_migration=False):
         self.library.git.validate()
+        if allow_migration:
+            # This path is used only while the caller holds RepositoryLock.
+            from .kicad_migrations import adopt_migrations
+            adopt_migrations(self)
         self.backend.clean(self.library.root, self.library.git.branch)
         index = self.backend.run(self.library.root,"ls-files","--stage","-z").stdout
         if any(item.startswith((b"160000 ",b"120000 ")) for item in index.split(b"\0")):
             raise GitError("layout","Submodules and symbolic links are not supported in managed libraries")
         self.check_lfs()
+
+    def migrate_kicad_changes(self):
+        from .library_transactions import RepositoryLock
+        from .kicad_migrations import adopt_migrations
+        self.library.git.validate()
+        if not self.library.git.enabled:
+            return []
+        try:
+            self.backend.clean(self.library.root, self.library.git.branch)
+            return []
+        except GitError as error:
+            if error.kind != "external_changes":
+                raise
+        with RepositoryLock(self.library):
+            return adopt_migrations(self)
+
+    def review_external_changes(self):
+        from .library_transactions import RepositoryLock
+        from .external_changes import inspect_changes
+        with RepositoryLock(self.library):
+            return inspect_changes(self)
+
+    def apply_external_changes(self, approval, revert=False, migration=False):
+        from .library_transactions import RepositoryLock
+        from .external_changes import apply_changes
+        self.library.git.validate()
+        if not self.library.git.enabled:
+            raise ValueError("Git is disabled")
+        with RepositoryLock(self.library):
+            apply_changes(self, approval, revert, migration)
 
     def commit(self, paths, message, operation_id, details=None):
         root = self.library.root
@@ -93,8 +127,9 @@ class GitService:
         return self.backend.run(self.library.root, "log", f"-{limit}", "--format=%h  %an  %ad  %s", "--date=short").text
 
     def action_availability(self, fetch_remote=False):
-        """Inspect commit counts, optionally fetching without authentication UI."""
+        """Adopt pure KiCad upgrades and inspect counts without authentication UI."""
         root,settings = self.library.root,self.library.git
+        self.migrate_kicad_changes()
         self.backend.clean(root,settings.branch)
         remote = self.backend.run(root,"remote","get-url",settings.remote,check=False)
         if remote.code or not remote.text:

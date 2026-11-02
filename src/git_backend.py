@@ -125,8 +125,10 @@ class GitBackend:
         actual = self.run(root, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).text
         if branch and actual != branch:
             raise GitError("branch", "The selected Git branch has changed")
-        if self.run(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout:
-            raise GitError("external_changes", "External changes detected; automatic writing is paused")
+        status = self.run(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
+        if status:
+            raise GitError("external_changes", "External changes detected; automatic writing is paused",
+                           status.decode("utf-8", errors="replace").replace("\0", "\n"))
 
     def tracked(self, root, revision="HEAD"):
         return [p.decode("utf-8") for p in self.run(root, "ls-tree", "-r", "--name-only", "-z", revision).stdout.split(b"\0") if p]

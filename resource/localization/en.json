@@ -792,5 +792,7 @@
   "Invalid AI automatic matching setting": "Invalid AI automatic matching setting",
   "Unsupported AI model or reasoning effort": "Unsupported AI model or reasoning effort",
   "Minimum AI confidence must be between 0 and 100 percent": "Minimum AI confidence must be between 0 and 100 percent",
-  "Show silkscreen (F.SilkS / B.SilkS)": "Show silkscreen (F.SilkS / B.SilkS)"
+  "Show silkscreen (F.SilkS / B.SilkS)": "Show silkscreen (F.SilkS / B.SilkS)",
+  "KiCad format upgrade detected. Review the content changes before adopting the migration.": "KiCad format upgrade detected. Review the content changes before adopting the migration.",
+  "External footprint changes detected. Review and commit or revert them before continuing.": "External footprint changes detected. Review and commit or revert them before continuing."
 }

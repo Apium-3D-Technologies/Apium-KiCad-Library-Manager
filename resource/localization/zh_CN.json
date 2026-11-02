@@ -792,5 +792,7 @@
   "Invalid AI automatic matching setting": "AI 自动匹配设置无效",
   "Unsupported AI model or reasoning effort": "不支持的 AI 模型或推理强度",
   "Minimum AI confidence must be between 0 and 100 percent": "AI 最低置信度必须介于 0 和 100 之间",
-  "Show silkscreen (F.SilkS / B.SilkS)": "显示丝印（F.SilkS / B.SilkS）"
+  "Show silkscreen (F.SilkS / B.SilkS)": "显示丝印（F.SilkS / B.SilkS）",
+  "KiCad format upgrade detected. Review the content changes before adopting the migration.": "检测到 KiCad 格式升级。接受迁移前请检查内容更改。",
+  "External footprint changes detected. Review and commit or revert them before continuing.": "检测到外部封装更改。请检查并提交或撤销更改后再继续。"
 }

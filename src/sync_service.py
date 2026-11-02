@@ -40,7 +40,7 @@ class SyncCoordinator:
     def sync(self, publish=False, decisions=None, allow_install=True, interactive=False):
         self.interactive = interactive
         with RepositoryLock(self.library):
-            self.service.preflight()
+            self.service.preflight(allow_migration=True)
             pending = self.pending()
             if pending and pending.get("invalid"):
                 raise GitError("recovery","The recovery journal is damaged; inspect it before continuing")

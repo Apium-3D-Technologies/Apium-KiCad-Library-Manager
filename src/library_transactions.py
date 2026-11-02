@@ -215,7 +215,7 @@ class LibraryTransaction:
             if self.library.git.enabled:
                 from .git_service import GitService
                 self.service = GitService(self.library)
-                self.service.preflight()
+                self.service.preflight(allow_migration=True)
                 self.head = self.service.backend.head(self.library.root)
             self.before = self.snapshot()
             self.before_symbol = self.library.symbols.read_bytes()
