@@ -22,7 +22,13 @@ Conflicts show the previous value, your change and the remote authors. Independe
 
 ## Work with external Git tools
 
-Unsaved part edits delay applying remote changes. Pause synchronization before working in the console; external staged or modified files, branch changes and running Git operations block automatic writes. The checkout remains usable with normal Git tools. Submodules and symbolic links are not supported in managed Git libraries. The registered library must be the repository root.
+Unsaved part edits delay applying remote changes. External footprint edits make **Review library changes** appear beside Pull and Push. Inspect the diff, then choose **Commit changes**, **Revert changes**, or **Decide later**. Commits are validated and recorded separately; reverting restores the last local commit. Added and deleted footprints are included in the review. The same action is available in **Library Git Settings** and before opening **Edit Pads/Pins**.
+
+The default **Visual review** tab compares the captured old and new graphics side by side, with synchronized zoom/pan and red/green change highlights. The compact table lists only changed values. Choose another file or symbol with the selectors. **Full diff** provides the complete text comparison when more detail is needed; unsupported 2D geometry and 3D models are flagged.
+
+Known serialization-only upgrades saved by newer KiCad versions are validated and adopted automatically in a separate migration commit. Geometry, pin/pad mapping, text content, and unknown schema changes require review. The manager preserves the bytes saved by KiCad. See [external footprint changes and KiCad upgrades](how-to-change-remap-pins-and-pads.md#external-footprint-changes-and-kicad-upgrades) for details.
+
+Pause synchronization before working in the console. Staged files, unsupported external changes, branch changes and running Git operations continue to block automatic writes. The checkout remains usable with normal Git tools. Submodules and symbolic links are not supported in managed Git libraries. The registered library must be the repository root.
 
 ## Recover interrupted operations
 
