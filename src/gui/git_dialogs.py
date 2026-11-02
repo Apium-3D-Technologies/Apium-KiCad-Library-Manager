@@ -5,7 +5,7 @@ from PyQt5.QtCore import QThread, pyqtSignal, QUrl, Qt
 from PyQt5.QtGui import QDesktopServices, QFontDatabase
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                             QFormLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                            QTextEdit, QVBoxLayout, QProgressBar, QSpinBox)
+                            QTextEdit, QVBoxLayout, QProgressBar, QSpinBox, QTabWidget)
 from .. import config
 from ..git_backend import GitBackend, GitError
 from ..git_service import GitService
@@ -94,19 +94,26 @@ class LibraryChangesDialog(QDialog):
     def __init__(self, library, error, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Review library changes"))
-        self.resize(900, 700)
+        self.resize(1200, 850)
         self.library, self.approval = library, error.approval
         self.migration = error.migration
         layout = QVBoxLayout(self)
         notice = QLabel(tr("Review the external changes below. Commit keeps them in a separate local commit. Revert restores the last committed version. Decide later preserves the files and pauses writing."))
         notice.setWordWrap(True)
         layout.addWidget(notice)
+        self.tabs = QTabWidget()
+        documents = getattr(error, "documents", ())
+        if documents:
+            from .change_review_widget import VisualChangeReview
+            self.visual_review = VisualChangeReview(documents)
+            self.tabs.addTab(self.visual_review, tr("Visual review"))
         diff = QTextEdit()
         diff.setReadOnly(True)
         diff.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         diff.setLineWrapMode(QTextEdit.NoWrap)
         diff.setPlainText(error.details)
-        layout.addWidget(diff)
+        self.tabs.addTab(diff, tr("Full diff"))
+        layout.addWidget(self.tabs)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText(tr("Commit changes"))
         buttons.button(QDialogButtonBox.Cancel).setText(tr("Decide later"))
