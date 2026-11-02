@@ -65,6 +65,8 @@ def add_footprint_graphics(scene, content, layers=None):
         item = None
         try:
             pen = QPen(color, float(width.value()) if width else 0.15)
+            if width and float(width.value()) == 0:
+                pen.setStyle(Qt.NoPen)
             if node.kind in ("fp_line", "fp_rect"):
                 x, y = _point(node, "start")
                 ex, ey = _point(node, "end")
@@ -93,7 +95,8 @@ def add_footprint_graphics(scene, content, layers=None):
                 hidden = _child(node, "hide")
                 if (any(atom[0] == "hide" for atom in node.atoms) or
                         (hidden is not None and hidden.value() == "yes") or
-                        (effects and _child(effects, "hide") is not None)):
+                        (effects and (_child(effects, "hide") is not None or
+                                      any(atom[0] == "hide" for atom in effects.atoms)))):
                     continue
                 text = node.value(2)
                 if not text:
