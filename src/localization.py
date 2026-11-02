@@ -89,6 +89,6 @@ def install_language(app, language):
     translator = StandardTranslator(app)
     app.installTranslator(translator)
     app._apium_translator = translator
-    # Native file pickers follow the OS language instead of the user's choice.
-    app.setAttribute(Qt.AA_DontUseNativeDialogs, True)
+    # Keep the system file picker, including its native appearance and language.
+    app.setAttribute(Qt.AA_DontUseNativeDialogs, False)
     QLocale.setDefault(QLocale(LANGUAGES[language][0]))

@@ -2,13 +2,17 @@
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QTimer, Qt
-from PyQt5.QtWidgets import QApplication, QDialog, QLayout
+from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QLayout
 
 
 class DialogWindowPolicy(QObject):
     """Keep each dialog's first normal size as its minimum, with no size ceiling."""
 
     def eventFilter(self, widget, event):
+        # Native file dialogs manage their own window and size. Altering their
+        # flags during polish/show can interfere with the platform dialog.
+        if isinstance(widget, QFileDialog):
+            return False
         if not isinstance(widget, QDialog) or not widget.isWindow():
             return False
 

@@ -69,6 +69,7 @@ class LocalizationTests(unittest.TestCase):
         for language in LANGUAGES:
             with self.subTest(language=language):
                 install_language(self.app, language)
+                self.assertFalse(self.app.testAttribute(Qt.AA_DontUseNativeDialogs))
                 store = config.SettingsStore()
                 with patch.object(store, "load", return_value=config.AppSettings(language=language)):
                     window = ApiumLibraryManager(store)
