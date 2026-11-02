@@ -1,7 +1,7 @@
 # PyInstaller configuration: a single native executable, with resources embedded.
 from pathlib import Path
 import platform
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_submodules, collect_data_files, copy_metadata
 root = Path(SPECPATH).parent
 systems = {"Windows": "win", "Darwin": "mac", "Linux": "linux"}
 architectures = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}
@@ -9,7 +9,9 @@ name = "Apium_KiCad_Library_Manager_" + systems[platform.system()] + "_" + archi
 a = Analysis(
     [str(root / "src" / "main.py")],
     pathex=[str(root / "build" / "package")],
-    datas=[(str(root / "resource"), "resource")] + copy_metadata("keyring") + copy_metadata("openai"),
+    datas=[(str(root / "resource"), "resource")] +
+          [item for package in ("keyring", "openai", "ezdxf", "numpy", "contourpy", "shapely", "Pillow")
+           for item in copy_metadata(package)] + collect_data_files("ezdxf", includes=["fonts/**"]),
     hiddenimports=["PyQt5.QtSvg", "openai"] + collect_submodules("keyring.backends"),
 )
 pyz = PYZ(a.pure)
