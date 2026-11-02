@@ -129,7 +129,7 @@ class ConflictDialog(QDialog):
                 column.addWidget(heading)
                 value = conflict[field]
                 model = conflict["path"].lower().endswith((".step",".stp",".wrl",".fcstd"))
-                if conflict["kind"] == "property":
+                if conflict["kind"] == "property" or conflict["field"] == "Logo family changes":
                     label_value = value if value else '""'
                 else:
                     label_value = tr("Removed") if not value else tr("3D model changed") if model else tr("Geometry changed")

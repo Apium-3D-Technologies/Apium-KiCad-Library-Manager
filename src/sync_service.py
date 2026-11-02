@@ -9,7 +9,7 @@ import time
 from .git_backend import GitError
 from .git_service import GitService
 from .library_transactions import RepositoryLock, state_dir, atomic_json, relocated, validate_assets
-from .semantic_merge import merge_file, coupled_geometry_conflicts, apply_geometry_overrides
+from .semantic_merge import merge_file, coupled_geometry_conflicts, apply_geometry_overrides, coupled_logo_conflicts
 from .sexpr import parse
 
 
@@ -111,6 +111,9 @@ class SyncCoordinator:
                 symbol_path = self.library.symbols.relative_to(root).as_posix()
                 authors = (local_author,self._authors(base,remote,symbol_path))
                 forced,geometry,group_conflicts = coupled_geometry_conflicts(trees,symbol_path,authors,decisions)
+                logo_forced, logo_blocked, logo_conflicts = coupled_logo_conflicts(trees, authors, decisions)
+                forced.update(logo_forced)
+                conflicts.extend(c.to_dict() for c in logo_conflicts)
                 grouped_names = {c.part for c in group_conflicts} | {parse(value[0]).value() for value in geometry.values()}
                 for conflict in group_conflicts:
                     conflict.remote_author = self._authors(base,remote,None)
@@ -119,6 +122,8 @@ class SyncCoordinator:
                     before,ours,theirs = (tree.get(name) for tree in trees)
                     if name in forced:
                         updates[name] = forced[name]
+                        continue
+                    if name in logo_blocked:
                         continue
                     if before == ours:
                         continue

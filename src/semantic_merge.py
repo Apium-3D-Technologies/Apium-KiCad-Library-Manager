@@ -290,3 +290,51 @@ def apply_geometry_overrides(text, overrides):
         selected = next(n for n in parse(wrapped).children if n.kind == "symbol")
         changes.append((node.start,node.end,wrapped[selected.start:selected.end]))
     return replace_spans(text,changes)
+
+
+def coupled_logo_conflicts(trees, authors=("", ""), decisions=None):
+    """Merge disjoint variants; decide source/deletion and variant collisions together."""
+    import json
+    decisions = decisions or {}
+    groups = {}
+    for tree in trees:
+        for path, data in tree.items():
+            if path.startswith("assets/logos/") and path.endswith("/logo.json"):
+                try:
+                    record = json.loads(data)
+                    groups.setdefault(record["slug"].casefold(), {"prefixes": set(), "name": record["name"]})["prefixes"].add(path.rsplit("/", 1)[0] + "/")
+                except (ValueError, KeyError, TypeError):
+                    continue  # Native validation rejects damaged metadata before installation.
+    forced, blocked, conflicts = {}, set(), []
+    for slug, group in groups.items():
+        paths = {p for tree in trees for p in tree if any(p.startswith(prefix) for prefix in group["prefixes"])}
+        for tree in trees:
+            for path in list(paths):
+                if path not in tree or "/variants/" not in path or not path.endswith(".json"):
+                    continue
+                try:
+                    filename = json.loads(tree[path])["filename"]
+                    paths.update(p for t in trees for p in t if p.endswith("/" + filename))
+                except (ValueError, TypeError, KeyError):
+                    continue
+        states = [{p: tree[p] for p in sorted(paths) if p in tree} for tree in trees]
+        base, local, remote = states
+        if local == base or remote == base or local == remote:
+            continue
+        cores = [{p: v for p, v in state.items() if p.startswith("assets/logos/") and "/variants/" not in p} for state in states]
+        overlap = any(local.get(p) != base.get(p) and remote.get(p) != base.get(p) and local.get(p) != remote.get(p) for p in paths)
+        if cores[1] == cores[2] and not overlap:
+            continue
+        key = hashlib.sha256(("logo:" + slug + repr(states)).encode()).hexdigest()
+        blocked.update(paths)
+        if key in decisions:
+            selected = local if decisions[key] == "local" else remote
+            forced.update({path: selected.get(path) for path in paths})
+        else:
+            descriptions = []
+            for state in states:
+                filenames = sorted(p.rsplit("/", 1)[-1] for p in state if p.endswith(".kicad_mod"))
+                descriptions.append("\n".join(filenames) if state else "Removed")
+            conflicts.append(Conflict(key, next(iter(sorted(group["prefixes"]))) + "logo.json", group["name"],
+                                      "Logo family changes", *descriptions, *authors, "file"))
+    return forced, blocked, conflicts
