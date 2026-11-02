@@ -378,6 +378,75 @@ class GitGuiTests(unittest.TestCase):
         self.assertTrue(all(item.data(0) for item in scene.items()))
         self.assertGreaterEqual(scene.itemsBoundingRect().width(),4)
 
+    def test_external_changes_review_can_cancel_commit_and_revert(self):
+        from apium_lib.git_service import GitService
+        from apium_lib.gui.git_dialogs import LibraryChangesDialog
+        footprint = self.library.footprints / "R.kicad_mod"
+        footprint.write_text('(footprint "R")', encoding="utf-8")
+        library = GitService(replace(self.library, git=config.GitSettings(
+            enabled=True, author_name="Test", author_email="test@example.com", sync_mode="manual"))).configure()
+        service = GitService(library)
+        head = service.backend.head(library.root)
+        footprint.write_text('(footprint "R" (descr "manual edit"))', encoding="utf-8")
+        changed = footprint.read_bytes()
+        review = service.review_external_changes()
+        cancelled = LibraryChangesDialog(library, review)
+        cancelled.reject()
+        self.assertEqual(footprint.read_bytes(), changed)
+        self.assertEqual(service.backend.head(library.root), head)
+        committed = LibraryChangesDialog(library, review)
+        committed.adopt()
+        self.assertEqual(committed.result(), committed.Accepted)
+        service.backend.clean(library.root)
+        footprint.write_text('(footprint "R" (descr "second edit"))', encoding="utf-8")
+        reverted = LibraryChangesDialog(library, service.review_external_changes())
+        reverted.revert()
+        self.assertEqual(reverted.result(), reverted.Accepted)
+        self.assertEqual(footprint.read_bytes(), changed)
+        service.backend.clean(library.root)
+
+    def test_review_button_appears_for_detected_external_changes(self):
+        library = replace(self.library, git=config.GitSettings(enabled=True))
+        self.window.settings.libraries = [library]
+        controller = self.window.git_controller
+        controller.availability[str(library.root)] = {"external_changes": True}
+        with patch.object(controller, "probe_availability"):
+            controller.update_controls()
+        self.assertFalse(self.window.review_changes_button.isHidden())
+        self.assertTrue(self.window.review_changes_button.isEnabled())
+
+    def test_review_workflow_resumes_repository_checks_after_commit(self):
+        from apium_lib.git_service import GitService
+        from apium_lib.gui.git_dialogs import LibraryChangesDialog, prepare_kicad_migrations
+        footprint = self.library.footprints / "R.kicad_mod"
+        footprint.write_text('(footprint "R")', encoding="utf-8")
+        library = GitService(replace(self.library, git=config.GitSettings(
+            enabled=True, author_name="Test", author_email="test@example.com", sync_mode="manual"))).configure()
+        footprint.write_text('(footprint "R" (descr "manual edit"))', encoding="utf-8")
+        key = str(library.root)
+        controller = self.window.git_controller
+        controller.next_check[key] = float("inf")
+        controller.availability[key] = {"external_changes": True}
+        def commit(dialog):
+            dialog.adopt()
+            return dialog.result()
+        with patch.object(LibraryChangesDialog, "exec_", commit):
+            self.assertTrue(prepare_kicad_migrations(library, self.window))
+        self.assertEqual(controller.next_check[key], 0)
+        self.assertNotIn(key, controller.availability)
+        GitService(library).backend.clean(library.root)
+
+    def test_pin_mapping_save_displays_actual_error_and_changed_paths(self):
+        from apium_lib.git_backend import GitError
+        tab = self.window.edit_tab
+        tab.list_widget.setCurrentRow(0)
+        error = GitError("external_changes", "External changes detected; automatic writing is paused", " M Test.pretty/R.kicad_mod")
+        observed = []
+        with patch("apium_lib.gui.tabs.edit_tab.update_symbol_and_footprint_pins", side_effect=error), \
+             patch("apium_lib.gui.tabs.edit_tab.QMessageBox.exec_", lambda box: observed.append((box.text(), box.detailedText()))):
+            self.assertFalse(tab._save_pin_mapping())
+        self.assertEqual(observed, [(str(error), error.details)])
+
     def test_dialog_labels_in_four_languages(self):
         for language in ("English","German","Spanish","Mandarin"):
             install_language(self.app,language)

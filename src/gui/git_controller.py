@@ -185,7 +185,9 @@ class GitController(QObject):
                 self.remote_errors[str(library.root)] = result["remote_error"]
             elif result and result.get("remote_checked"):
                 self.remote_errors.pop(str(library.root),None)
-            self.availability[str(library.root)] = result if error is None else {"pull":False,"push":False,"reason":str(error)}
+            self.availability[str(library.root)] = result if error is None else {
+                "pull":False,"push":False,"reason":str(error),
+                "external_changes":getattr(error, "kind", "") in ("external_changes", "migration_review", "external_review")}
         else:
             self.availability_due.pop(str(library.root),None)
 
@@ -249,6 +251,8 @@ class GitController(QObject):
         available = self.availability.get(str(library.root),{}) if library else {}
         busy = working or self.window._busy() or (enabled and self._ai_pending(library))
         draft = self.form_open()
+        self.window.review_changes_button.setVisible(bool(enabled and available.get("external_changes")))
+        self.window.review_changes_button.setEnabled(not busy and not pending and not self.probe_task)
         for name in ("pull_button","push_button"):
             getattr(self.window,name).toolbar_action.setVisible(True)
             action = "pull" if name == "pull_button" else "push"

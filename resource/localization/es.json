@@ -793,6 +793,10 @@
   "Unsupported AI model or reasoning effort": "Modelo de IA o nivel de razonamiento no compatible",
   "Minimum AI confidence must be between 0 and 100 percent": "La confianza mínima de IA debe estar entre 0 y 100 por ciento",
   "Show silkscreen (F.SilkS / B.SilkS)": "Mostrar serigrafía (F.SilkS / B.SilkS)",
+  "Review library changes": "Revisar cambios de la biblioteca",
+  "Commit changes": "Confirmar cambios",
+  "Revert changes": "Revertir cambios",
+  "Review the external changes below. Commit keeps them in a separate local commit. Revert restores the last committed version. Decide later preserves the files and pauses writing.": "Revisa los cambios externos a continuación. Confirmar los guarda en un commit local separado. Revertir restaura la última versión confirmada. Decidir más tarde conserva los archivos y pausa la escritura.",
   "KiCad format upgrade detected. Review the content changes before adopting the migration.": "Se detectó una actualización del formato KiCad. Revisa los cambios de contenido antes de aceptar la migración.",
   "External footprint changes detected. Review and commit or revert them before continuing.": "Se detectaron cambios externos en las huellas. Revísalos y confírmalos o reviértelos antes de continuar."
 }

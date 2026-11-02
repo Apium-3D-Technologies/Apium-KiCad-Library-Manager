@@ -793,6 +793,10 @@
   "Unsupported AI model or reasoning effort": "不支持的 AI 模型或推理强度",
   "Minimum AI confidence must be between 0 and 100 percent": "AI 最低置信度必须介于 0 和 100 之间",
   "Show silkscreen (F.SilkS / B.SilkS)": "显示丝印（F.SilkS / B.SilkS）",
+  "Review library changes": "检查库更改",
+  "Commit changes": "提交更改",
+  "Revert changes": "撤销更改",
+  "Review the external changes below. Commit keeps them in a separate local commit. Revert restores the last committed version. Decide later preserves the files and pauses writing.": "请检查下方的外部更改。提交会将更改保存为单独的本地提交。撤销会恢复上次提交的版本。稍后决定会保留文件并暂停写入。",
   "KiCad format upgrade detected. Review the content changes before adopting the migration.": "检测到 KiCad 格式升级。接受迁移前请检查内容更改。",
   "External footprint changes detected. Review and commit or revert them before continuing.": "检测到外部封装更改。请检查并提交或撤销更改后再继续。"
 }

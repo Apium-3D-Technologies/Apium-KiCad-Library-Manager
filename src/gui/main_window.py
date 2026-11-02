@@ -126,6 +126,7 @@ class ApiumLibraryManager(QMainWindow):
         self.git_status.hide()
         controls.addStretch(1)
         for name, label, icon, action in (
+            ("review_changes_button", "Review library changes", "conflict.svg", self._review_library_changes),
             ("conflict_button", "Resolve pending update", "conflict.svg", self._resolve_git),
             ("pull_button", "Pull updates", "pull_changes.svg", self._pull_git),
             ("push_button", "Push changes", "push_changes.svg", self._push_git),
@@ -164,6 +165,23 @@ class ApiumLibraryManager(QMainWindow):
 
     def _pull_git(self):
         self.git_controller.enqueue(self.settings.active_library, False)
+
+    def _review_library_changes(self):
+        from .git_dialogs import prepare_kicad_migrations
+        library = self.settings.active_library
+        if not library or self._busy():
+            return
+        draft = self.git_controller.form_open()
+        self.edit_tab._library_operation_active = True
+        try:
+            completed = prepare_kicad_migrations(library, self)
+        finally:
+            self.edit_tab._library_operation_active = False
+        if completed:
+            if not draft:
+                self._refresh_library()
+            self.git_controller.local_changed(library)
+            self.git_controller.next_check[str(library.root)] = 0
 
     def _push_git(self):
         self.git_controller.enqueue(self.settings.active_library, True)

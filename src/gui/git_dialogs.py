@@ -2,7 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal, QUrl, Qt
-from PyQt5.QtGui import QDesktopServices
+from PyQt5.QtGui import QDesktopServices, QFontDatabase
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                             QFormLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                             QTextEdit, QVBoxLayout, QProgressBar, QSpinBox)
@@ -31,12 +31,13 @@ class GitTask(QThread):
 
 
 class OperationDialog(QDialog):
-    def __init__(self, title, function, parent=None):
+    def __init__(self, title, function, parent=None, accepted_errors=()):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(460)
         self.resize(520, 230)
         self.result_value = None
+        self.error = None
         self.successful = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
@@ -67,10 +68,12 @@ class OperationDialog(QDialog):
         self.task = GitTask(function, self)
         self.task.completed.connect(self.done_task)
         self.task.finished.connect(lambda: self.buttons.setEnabled(True))
-        self.task.finished.connect(lambda: self.accept() if self.successful else None)
+        self.task.finished.connect(lambda: self.accept() if self.successful or
+                                   getattr(self.error, "kind", "") in accepted_errors else None)
         self.task.start()
 
     def done_task(self, value, error):
+        self.error = error
         self.result_value = value
         self.successful = error is None
         self.progress.setRange(0, 100)
@@ -85,6 +88,91 @@ class OperationDialog(QDialog):
     def reject(self):
         if not self.task.isRunning():
             super().reject()
+
+
+class LibraryChangesDialog(QDialog):
+    def __init__(self, library, error, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Review library changes"))
+        self.resize(900, 700)
+        self.library, self.approval = library, error.approval
+        self.migration = error.migration
+        layout = QVBoxLayout(self)
+        notice = QLabel(tr("Review the external changes below. Commit keeps them in a separate local commit. Revert restores the last committed version. Decide later preserves the files and pauses writing."))
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        diff = QTextEdit()
+        diff.setReadOnly(True)
+        diff.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        diff.setLineWrapMode(QTextEdit.NoWrap)
+        diff.setPlainText(error.details)
+        layout.addWidget(diff)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText(tr("Commit changes"))
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("Decide later"))
+        revert = buttons.addButton(tr("Revert changes"), QDialogButtonBox.DestructiveRole)
+        revert.clicked.connect(self.revert)
+        buttons.accepted.connect(self.adopt)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def adopt(self):
+        self.apply_changes(False)
+
+    def revert(self):
+        self.apply_changes(True)
+
+    def apply_changes(self, revert):
+        operation = OperationDialog(tr("Revert changes") if revert else tr("Commit changes"),
+                                    lambda: GitService(self.library).apply_external_changes(
+                                        self.approval, revert, self.migration), self)
+        operation.exec_()
+        if operation.successful:
+            self.accept()
+
+
+def prepare_kicad_migrations(library, parent=None):
+    """Adopt pure upgrades automatically; review semantic changes explicitly."""
+    if not library.git.enabled:
+        return True
+    def changed():
+        owner = parent
+        while owner is not None:
+            controller = getattr(owner, "git_controller", None)
+            if controller is not None:
+                key = str(library.root)
+                controller.availability_epoch += 1
+                controller.availability.pop(key, None)
+                controller.availability_due.pop(key, None)
+                controller.next_check[key] = 0
+                controller.status[key] = tr("Local changes not yet published")
+                break
+            owner = owner.parentWidget()
+    def prepare():
+        service = GitService(library)
+        try:
+            migrated = service.migrate_kicad_changes()
+            service.preflight()
+            return migrated
+        except Exception as error:
+            if getattr(error, "kind", "") == "external_changes":
+                review = service.review_external_changes()
+                if review is not None:
+                    raise review
+            raise
+    operation = OperationDialog(tr("Checking repository status..."), prepare, parent,
+                                accepted_errors=("migration_review", "external_review"))
+    operation.exec_()
+    if operation.successful:
+        if operation.result_value:
+            changed()
+        return True
+    if getattr(operation.error, "kind", "") in ("migration_review", "external_review"):
+        accepted = LibraryChangesDialog(library, operation.error, parent).exec_() == QDialog.Accepted
+        if accepted:
+            changed()
+        return accepted
+    return False
 
 
 class LibraryGitDialog(QDialog):
@@ -153,6 +241,9 @@ class LibraryGitDialog(QDialog):
         history = QPushButton(tr("Change history"))
         history.clicked.connect(self.history)
         layout.addWidget(history)
+        migration = QPushButton(tr("Review library changes"))
+        migration.clicked.connect(lambda: prepare_kicad_migrations(self.library, self))
+        layout.addWidget(migration)
         recovery = QPushButton(tr("Recover interrupted operation"))
         recovery.clicked.connect(self.recover)
         layout.addWidget(recovery)

@@ -1073,6 +1073,16 @@ class EditTab(QWidget):
         if self._form_base != self._editor_fingerprint(library):
             self.status_label.setText(tr('Library changed; reload the part before saving.'))
             return
+        from ..git_dialogs import prepare_kicad_migrations
+        self._library_operation_active = True
+        try:
+            if not prepare_kicad_migrations(library, self):
+                return
+        finally:
+            self._library_operation_active = False
+        if self._form_base != self._editor_fingerprint(library):
+            self.status_label.setText(tr('Library changed; reload the part before saving.'))
+            return
         body = symbol_snapshot(library.symbols.read_bytes(), sym_data['name']).body
         dlg = PadMappingDialog(body, str(fp_path), self)
         self._library_operation_active = True
@@ -1103,8 +1113,6 @@ class EditTab(QWidget):
                     # Refresh
                     self.list_widget.setCurrentItem(item) 
                     self.search_components()
-                else:
-                    QMessageBox.critical(self, tr('Error'), tr('Failed to update symbol pins and footprint pads.'))
             else:
                  self.status_label.setText(tr('No changes made.'))
 
@@ -1117,7 +1125,17 @@ class EditTab(QWidget):
                 self._form_base = self._editor_fingerprint()
                 if hasattr(self.window(), "git_controller"):
                     self.window().git_controller.local_changed()
+            else:
+                self._pin_mapping_error(tr('Failed to update symbol pins and footprint pads.'))
             return success
         except Exception as error:
-            self.status_label.setText(tr(str(error)))
+            self._pin_mapping_error(tr(str(error)), getattr(error, "details", ""))
             return False
+
+    def _pin_mapping_error(self, message, details=""):
+        self.status_label.setText(message)
+        box = QMessageBox(QMessageBox.Critical, tr('Error'), message, parent=self)
+        box.setTextFormat(Qt.PlainText)
+        if details:
+            box.setDetailedText(details)
+        box.exec_()
