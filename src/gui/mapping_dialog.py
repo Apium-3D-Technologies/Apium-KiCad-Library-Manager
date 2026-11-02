@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView,
     QGraphicsScene,
     QPushButton, QSplitter, QFrame, QMessageBox, QComboBox, QAbstractItemView,
-    QInputDialog, QLineEdit, QGraphicsSimpleTextItem
+    QInputDialog, QLineEdit, QGraphicsSimpleTextItem, QCheckBox
 )
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QPen, QBrush, QColor, QPainterPath
@@ -14,6 +14,7 @@ from PyQt5.QtGui import QPen, QBrush, QColor, QPainterPath
 from ..footprint_parser import FootprintParser
 from ..symbol_parser import PIN_MODES, SymbolParser, SymbolPin, SymbolData
 from .graphics_items import PadItem, SymbolPinItem, ZoomableView
+from .footprint_graphics import add_silkscreen
 from .pin_mode_dialog import PinModeMatchingDialog
 from ..pin_modes import symbol_snapshot
 from ..pin_mode_matching import CATEGORIES, component_kind
@@ -158,6 +159,9 @@ class PadMappingDialog(QDialog):
         fp_header.addStretch()
         
         fp_layout.addLayout(fp_header)
+        self.show_silkscreen = QCheckBox(tr('Show silkscreen (F.SilkS / B.SilkS)'))
+        self.show_silkscreen.toggled.connect(self._toggle_silkscreen)
+        fp_layout.addWidget(self.show_silkscreen)
         fp_layout.addWidget(self.fp_view)
         splitter.addWidget(fp_container)
         
@@ -202,8 +206,18 @@ class PadMappingDialog(QDialog):
                 self._on_mode_changed(self._rows_for_pin(number)[0], modes.pop())
 
     def _reset_fp_view(self):
-        self.fp_view.fitInView(self.fp_scene.itemsBoundingRect(), Qt.KeepAspectRatio)
+        from PyQt5.QtCore import QRectF
+        bounds = QRectF()
+        for item in self.fp_scene.items():
+            if item.isVisible():
+                bounds = bounds.united(item.sceneBoundingRect())
+        self.fp_view.fitInView(bounds, Qt.KeepAspectRatio)
         self.fp_view.scale(0.9, 0.9)
+
+    def _toggle_silkscreen(self, visible):
+        for item in self.silkscreen_items:
+            item.setVisible(visible)
+        self._reset_fp_view()
 
     def _load_data(self):
         """Parse symbol and footprint, populate scenes and table."""
@@ -217,6 +231,9 @@ class PadMappingDialog(QDialog):
         f_parser = FootprintParser(self.footprint_path)
         pads = f_parser.get_pads()
         self._populate_footprint_scene(pads)
+        self.silkscreen_items = add_silkscreen(self.fp_scene, f_parser.content) if f_parser.content else []
+        for item in self.silkscreen_items:
+            item.hide()
             
         # 3. Table
         self._populate_table()

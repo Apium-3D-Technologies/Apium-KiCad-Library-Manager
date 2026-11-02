@@ -69,7 +69,8 @@ class PadPinEditorTests(unittest.TestCase):
         self.assertEqual([table.horizontalHeaderItem(i).text() for i in range(4)],
                          ["Pin Number", "Pin Name", "Pin Mode", "Mapped Pad"])
         self.assertTrue(table.verticalHeader().isHidden())
-        self.assertEqual(self.dialog.findChildren(QCheckBox), [])
+        self.assertEqual(self.dialog.findChildren(QCheckBox), [self.dialog.show_silkscreen])
+        self.assertFalse(self.dialog.show_silkscreen.isChecked())
         for column in (0, 1, 3):
             self.assertTrue(table.item(0, column).flags() & Qt.ItemIsEditable)
         combo = table.cellWidget(0, 2)
@@ -100,6 +101,32 @@ class PadPinEditorTests(unittest.TestCase):
         self.dialog.reject()
         self.assertEqual(self.symbol.read_bytes(), original_symbol)
         self.assertEqual(self.footprint.read_bytes(), original_footprint)
+
+    def test_silkscreen_toggle_filters_layers_and_preserves_pad_edits(self):
+        graphics = '''
+          (fp_line (start -5 -3) (end 5 -3) (layer F.SilkS) (width 0.2))
+          (fp_rect (start -5 -3) (end 5 3) (layer "B.SilkS") (stroke (width 0.12) (type solid)))
+          (fp_circle (center 0 0) (end 2 0) (layer "F.Fab") (width 0.1))
+          (fp_arc (start 1 0) (mid 0 1) (end -1 0) (layer "F.SilkS") (stroke (width 0.12)))
+          (fp_text reference "REF**" (at 0 -4) (layer F.SilkS) (effects (font (size 1 1))))
+          (property "Value" "hidden" (at 0 0) (layer "F.SilkS") (hide yes))
+        '''
+        self.footprint.write_text(FOOTPRINT[:-1] + graphics + ")", encoding="utf-8")
+        original = self.footprint.read_bytes()
+        self.dialog.close()
+        self.dialog = PadMappingDialog(SYMBOL, str(self.footprint))
+        items = self.dialog.silkscreen_items
+        self.assertEqual(len(items), 4)
+        self.assertTrue(all(not item.isVisible() for item in items))
+        self.rename_pad("1", "A1")
+        self.dialog.show_silkscreen.setChecked(True)
+        self.assertTrue(all(item.isVisible() and item.acceptedMouseButtons() == Qt.NoButton
+                            and item.zValue() < 0 for item in items))
+        self.assertEqual(self.dialog.pad_items["1"][0].pad.number, "A1")
+        self.dialog.show_silkscreen.setChecked(False)
+        self.assertTrue(all(not item.isVisible() for item in items))
+        self.dialog.reject()
+        self.assertEqual(self.footprint.read_bytes(), original)
 
     def test_pin_renumber_is_independent_and_saves_without_mapping(self):
         self.dialog.table.item(0, 0).setText("A1")

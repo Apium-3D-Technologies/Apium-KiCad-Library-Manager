@@ -791,5 +791,6 @@
   "Could not save the OpenAI API key in the system keychain.": "No se pudo guardar la clave de API de OpenAI en el almacén del sistema.",
   "Invalid AI automatic matching setting": "Configuración de asignación automática de IA no válida",
   "Unsupported AI model or reasoning effort": "Modelo de IA o nivel de razonamiento no compatible",
-  "Minimum AI confidence must be between 0 and 100 percent": "La confianza mínima de IA debe estar entre 0 y 100 por ciento"
+  "Minimum AI confidence must be between 0 and 100 percent": "La confianza mínima de IA debe estar entre 0 y 100 por ciento",
+  "Show silkscreen (F.SilkS / B.SilkS)": "Mostrar serigrafía (F.SilkS / B.SilkS)"
 }
