@@ -4,53 +4,29 @@ import logging
 from pathlib import Path
 import sys
 
-from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor
+from PyQt5.QtGui import QIcon, QPixmap, QPainter
 from PyQt5.QtCore import Qt, QSize, QThread, QTimer
 from PyQt5.QtWidgets import QMainWindow, QTabWidget, QApplication, QComboBox, QToolButton, QWidget, QHBoxLayout, QDialog, QLabel, QMessageBox
 
 from .tabs.add_tab import AddTab
 from .tabs.remove_tab import RemoveTab
 from .tabs.edit_tab import EditTab
+from .tabs.extras_tab import ExtrasTab
 from .window_policy import install_dialog_window_policy
+from .icon_buttons import HighlightIconMixin
 from .settings_dialog import SettingsDialog
 from .pin_mode_dialog import PinModeMatchingDialog
 from ..pin_modes import symbol_snapshot
 from .. import config
 
-class GitToolButton(QToolButton):
+class GitToolButton(HighlightIconMixin, QToolButton):
     """Use neutral icons at rest and the SVG's original colors on hover."""
-    def set_source_icon(self, path):
-        source = QIcon(str(path))
-        self.original_icon = QIcon()
-        self.neutral_icon = QIcon()
-        for size in (16,24,32,48,64):
-            original = source.pixmap(size,size)
-            neutral = QPixmap(original)
-            painter = QPainter(neutral)
-            painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
-            painter.fillRect(neutral.rect(),QColor("#909090"))
-            painter.end()
-            for mode in (QIcon.Normal,QIcon.Active,QIcon.Disabled):
-                self.original_icon.addPixmap(original,mode)
-                self.neutral_icon.addPixmap(neutral,mode)
-        self.setIcon(self.neutral_icon)
-
     def set_status_color(self, color):
         if getattr(self, '_status_color', None) == color:
             return
         self._status_color = color
         self.setStyleSheet("QToolButton { color: " + color + "; padding: 6px 8px; }"
                           "QToolButton:disabled { color: " + color + "; }")
-
-    def enterEvent(self,event):
-        if hasattr(self,"original_icon"):
-            self.setIcon(self.original_icon)
-        super().enterEvent(event)
-
-    def leaveEvent(self,event):
-        if hasattr(self,"neutral_icon"):
-            self.setIcon(self.neutral_icon)
-        super().leaveEvent(event)
 
 class HeaderControls(QWidget):
     """Fill the space beside the native tabs and keep library controls right."""
@@ -80,7 +56,7 @@ class ApiumLibraryManager(QMainWindow):
         install_language(QApplication.instance(), self.settings.language)
         config.set_active_library(self.settings.active_library)
         self.setWindowTitle(tr('Apium KiCad Library Manager'))
-        self.resize(1050, 800)
+        self.resize(1250, 800)
         self.setMinimumSize(1050, 800)
 
         # Set application icon
@@ -152,11 +128,14 @@ class ApiumLibraryManager(QMainWindow):
         self.add_tab = AddTab()
         self.remove_tab = RemoveTab()
         self.edit_tab = EditTab()
+        self.extras_tab = ExtrasTab()
         
         # Add to TabWidget
         self.tabs.addTab(self.add_tab, tr('Add'))
         self.tabs.addTab(self.remove_tab, tr('Remove'))
         self.tabs.addTab(self.edit_tab, tr('Edit'))
+        self.tabs.addTab(self.extras_tab, tr('Extras'))
+        self.extras_tab.library_changed.connect(lambda: self.git_controller.local_changed() if hasattr(self, "git_controller") else None)
         
         self.tabs.currentChanged.connect(self._on_tab_changed)
         
@@ -439,7 +418,7 @@ class ApiumLibraryManager(QMainWindow):
             return True
         if hasattr(self, "git_controller") and self.git_controller.task:
             return True
-        for tab in (self.add_tab, self.edit_tab, self.remove_tab):
+        for tab in (self.add_tab, self.edit_tab, self.remove_tab, self.extras_tab):
             if getattr(tab, "_library_operation_active", False): return True
             if any(isinstance(value, QThread) and value.isRunning() for value in vars(tab).values()):
                 return True

@@ -106,6 +106,7 @@ class GitController(QObject):
             self.window.edit_tab.setEnabled(False)
             self.window.add_tab.setEnabled(False)
             self.window.remove_tab.remove_btn.setEnabled(False)
+            self.window.extras_tab.setEnabled(False)
         self.update_controls()
 
     def form_open(self):
@@ -287,6 +288,8 @@ class GitController(QObject):
             self.window.edit_tab.save_btn.setEnabled(self.window.edit_tab.list_widget.currentItem() is not None)
             self.window.remove_tab.remove_btn.setEnabled(self.window.remove_tab.list_widget.currentItem() is not None)
         self._was_blocked = blocked
+        self.window.extras_tab.setEnabled(bool(library) and self.window.tabs.isTabEnabled(
+            self.window.tabs.indexOf(self.window.extras_tab)) and not blocked and not working)
         for tab,name in ((self.window.edit_tab,"save_btn"),(self.window.remove_tab,"remove_btn")):
             if blocked:
                 getattr(tab,name).setEnabled(False)
