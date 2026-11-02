@@ -85,6 +85,10 @@ class LibraryPaths:
     def footprint_name(self):
         return self.footprints.stem
 
+    @property
+    def logo_assets(self):
+        return self.root / "assets" / "logos"
+
     def model_reference(self, filename):
         relative = (self.models / filename).relative_to(self.root).as_posix()
         return "${" + self.model_variable + "}/" + relative

@@ -655,6 +655,9 @@ def delete_footprint_and_model(symbol: dict):
     path = get_footprint_filename(reference)
     if path is None or not path.exists():
         return
+    from .logo_catalog import managed_footprints
+    if path.name in managed_footprints(library):
+        return
     if not path.resolve().is_relative_to(library.footprints.resolve()):
         raise ValueError("Invalid footprint path")
     models = [n.value() for n in parse(path.read_text(encoding="utf-8")).children if n.kind == "model"]

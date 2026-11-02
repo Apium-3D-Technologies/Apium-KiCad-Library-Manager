@@ -92,11 +92,15 @@ def release_stale_lock(library):
     path.unlink()
 
 
-def asset_paths(library, include_models=True):
+def asset_paths(library, include_models=True, include_logo_sources=True):
     paths = [library.symbols]
+    if (library.root / ".gitattributes").is_file():
+        paths.append(library.root / ".gitattributes")
     for directory in ((library.footprints, library.models) if include_models else (library.footprints,)):
         if directory.exists():
             paths.extend(p for p in directory.rglob("*") if p.is_file() and not p.name.endswith(".bak"))
+    from .logo_catalog import logo_files
+    paths.extend(logo_files(library, sources=include_logo_sources))
     result = {}
     for path in paths:
         if path.is_symlink() or not path.resolve().is_relative_to(library.root.resolve()):
@@ -118,8 +122,8 @@ def _stream_hash(stream):
     return digest.hexdigest()
 
 
-def asset_hashes(library, include_models=True):
-    return {name:file_hash(path) for name,path in asset_paths(library,include_models).items()}
+def asset_hashes(library, include_models=True, include_logo_sources=True):
+    return {name:file_hash(path) for name,path in asset_paths(library,include_models,include_logo_sources).items()}
 
 
 def fingerprint(library):
@@ -135,8 +139,10 @@ def relocated(library, root):
                    models=root / library.models.relative_to(library.root))
 
 
-def validate_assets(library, baseline=None, model_root=None):
+def validate_assets(library, baseline=None, model_root=None, logo_source_root=None):
     library.validate()
+    from .logo_catalog import validate_logos
+    validate_logos(library, baseline, logo_source_root)
     text = library.symbols.read_text(encoding="utf-8")
     root = parse(text)
     if root.kind != "kicad_symbol_lib":
@@ -193,12 +199,17 @@ def validate_assets(library, baseline=None, model_root=None):
 
 
 class LibraryTransaction:
-    def __init__(self, library, message, expected=None, include_models=True, normalize_ids=True, lazy_models=False):
+    def __init__(self, library, message, expected=None, include_models=True, normalize_ids=True, lazy_models=False, logo_paths=()):
         self.library, self.message, self.expected = library, message, expected
         self.include_models = include_models
         self.normalize_ids = normalize_ids
         self.lazy_models = lazy_models and include_models
         self.materialized_models = set()
+        self.logo_paths = set(logo_paths)
+        for name in self.logo_paths:
+            path = Path(name)
+            if path.is_absolute() or ".." in path.parts or not path.as_posix().startswith("assets/logos/"):
+                raise LibraryValidationError("Library asset escapes its folder")
         self.directory = state_dir(library)
         self.journal = self.directory / "transaction.json"
         self.operation_id = str(uuid.uuid4())
@@ -221,13 +232,19 @@ class LibraryTransaction:
             self.before_symbol = self.library.symbols.read_bytes()
             self.temp = tempfile.TemporaryDirectory(prefix="apium_transaction_")
             self.staged = relocated(self.library, Path(self.temp.name))
-            for name, source in asset_paths(self.library,self.include_models and not self.lazy_models).items():
+            copied_paths = asset_paths(self.library,self.include_models and not self.lazy_models, False)
+            for name in self.logo_paths:
+                source = self.library.root / name
+                if source.exists():
+                    if source.is_symlink() or not source.resolve().is_relative_to(self.library.root.resolve()):
+                        raise LibraryValidationError("Library asset escapes its folder")
+                    copied_paths[name] = source
+            for name, source in copied_paths.items():
                 path = self.staged.root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source,path)
-            copied = asset_hashes(self.staged, self.include_models and not self.lazy_models)
-            expected = {name: self.before[name] for name in
-                        asset_paths(self.library, self.include_models and not self.lazy_models)}
+            copied = {name: file_hash(self.staged.root / name) for name in copied_paths}
+            expected = {name: self.before[name] for name in copied_paths}
             if copied != expected:
                 raise LibraryError("Library was changed by another application")
             if self.snapshot() != self.before:
@@ -238,14 +255,24 @@ class LibraryTransaction:
             self.scope.__enter__()
             return self
         except BaseException:
-            if hasattr(self, "temp"):
-                self.temp.cleanup()
-            self.lock.__exit__()
+            try:
+                if hasattr(self, "temp"):
+                    self.temp.cleanup()
+            finally:
+                self.lock.__exit__()
             raise
 
     def snapshot(self):
         """Hash editable assets, but only stat unrelated immutable model files."""
-        result = asset_hashes(self.library, self.include_models and not self.lazy_models)
+        result = asset_hashes(self.library, self.include_models and not self.lazy_models, False)
+        from .logo_catalog import logo_files
+        for path in logo_files(self.library):
+            name = path.relative_to(self.library.root).as_posix()
+            if name in result:
+                continue
+            stat = path.stat()
+            result[name] = (file_hash(path) if name in self.logo_paths else
+                            f"stat:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}")
         if self.lazy_models and self.library.models.exists():
             for path in self.library.models.rglob("*"):
                 if not path.is_file() or path.name.endswith('.bak'):
@@ -313,6 +340,10 @@ class LibraryTransaction:
                             text = set_properties(text,record["name"],{"ApiumPartId":str(uuid.uuid4())})
                     path.write_text(ensure_part_ids(text, path.relative_to(self.staged.root).as_posix(), legacy=False), encoding="utf-8", newline="\n")
                 after = asset_hashes(self.staged,self.include_models)
+                # Logo bulk assets are immutable and copied only by logo operations.
+                after = {**{name: value for name, value in self.before.items()
+                            if str(value).startswith("stat:") and name.startswith("assets/logos/") and
+                            name not in self.logo_paths}, **after}
                 if self.lazy_models:
                     # Omitted models are unchanged, not deleted by the import.
                     after = {**{name: value for name, value in self.before.items()
@@ -320,14 +351,17 @@ class LibraryTransaction:
                                 (self.library.root/name).is_relative_to(self.library.models)}, **after}
                 self.commit(after)
         finally:
-            self.temp.cleanup()
-            self.lock.__exit__()
+            try:
+                self.temp.cleanup()
+            finally:
+                self.lock.__exit__()
 
     def commit(self, after, full_tree=False):
         changed = [name for name in sorted(self.before.keys() | after.keys()) if self.before.get(name) != after.get(name)]
         if not changed:
             return
-        validate_assets(self.staged, self.before, self.library.root if self.lazy_models or not self.include_models else None)
+        validate_assets(self.staged, self.before, self.library.root if self.lazy_models or not self.include_models else None,
+                        logo_source_root=self.library.root)
         if self.snapshot() != self.before:
             raise LibraryError("Library was changed by another application")
         if self.library.git.enabled:
@@ -366,6 +400,8 @@ class LibraryTransaction:
                 else:
                     path.unlink(missing_ok=True)
             if self.library.git.enabled:
+                # New logo/image assets may introduce the first matching LFS path.
+                self.service.check_lfs()
                 payload["staged_blobs"] = {name:self.service.backend.run(self.library.root,"hash-object","--path",name,self.library.root/name).text if name in after else None for name in changed}
                 atomic_json(self.journal,payload)
                 before_parts = {p["name"]: p["properties"] for p in symbol_records(self.before_symbol.decode("utf-8"))}

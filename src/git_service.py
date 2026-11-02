@@ -41,7 +41,7 @@ class GitService:
     def lfs_needed(self):
         result = self.backend.run(self.library.root, "ls-files", "-z")
         paths = [p.decode() for p in result.stdout.split(b"\0") if p]
-        paths += [p.relative_to(self.library.root).as_posix() for directory in (self.library.footprints,self.library.models) if directory.exists() for p in directory.rglob("*") if p.is_file()]
+        paths += [p.relative_to(self.library.root).as_posix() for directory in (self.library.footprints,self.library.models,self.library.logo_assets) if directory.exists() for p in directory.rglob("*") if p.is_file()]
         paths = list(dict.fromkeys(paths))
         if not paths:
             return False
@@ -172,7 +172,7 @@ class GitService:
             if self.backend.run(root,"diff","--cached","--name-only").text:
                 raise GitError("external_changes","External changes detected; automatic writing is paused")
             paths = [library.symbols.relative_to(root).as_posix()]
-            paths += [p.relative_to(root).as_posix() for directory in (library.footprints, library.models) if directory.exists() for p in directory.rglob("*") if p.is_file() and not p.name.endswith(".bak")]
+            paths += [p.relative_to(root).as_posix() for directory in (library.footprints, library.models, library.logo_assets) if directory.exists() for p in directory.rglob("*") if p.is_file() and not p.name.endswith(".bak")]
             paths += [name for name in (".gitattributes", ".gitignore") if (root / name).exists()]
             if self.lfs_needed():
                 if not self.backend.capabilities(root)["lfs"]:
