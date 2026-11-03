@@ -4,6 +4,7 @@ import argparse
 import logging
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtGui import QFont
+from PyQt5.QtCore import QTimer
 
 from apium_lib.gui.main_window import ApiumLibraryManager
 
@@ -12,6 +13,7 @@ def main():
     parser.add_argument(
         "--verbose", "-v", action="store_true", help="Enable verbose logging"
     )
+    parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     # Configure logging
@@ -37,9 +39,16 @@ def main():
     
     window = ApiumLibraryManager()
     window.show()
+    if args.smoke_test:
+        QTimer.singleShot(250, app.quit)
     
     try:
-        sys.exit(app.exec_())
+        result = app.exec_()
+        if args.smoke_test:
+            from PyQt5 import sip
+            window.close()
+            sip.delete(window)
+        sys.exit(result)
     except KeyboardInterrupt:
         sys.exit(0)
 
