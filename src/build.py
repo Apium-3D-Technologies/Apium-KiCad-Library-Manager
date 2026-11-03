@@ -35,7 +35,7 @@ def main():
     shutil.copytree(root / "src", package, ignore=shutil.ignore_patterns(
         "__pycache__", "*.pyc", "tests", "build.py", "build_backend.py", "build.spec"))
     subprocess.run([
-        sys.executable, "-m", "PyInstaller", "--noconfirm",
+        sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm",
         "--workpath", str(root / "build" / "pyinstaller"),
         "--distpath", str(root / "dist"), str(root / "src" / "build.spec"),
     ], cwd=root, check=True)
