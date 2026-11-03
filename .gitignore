@@ -9,6 +9,7 @@
 !/LICENSE*
 !/pyproject.toml
 !/requirements.txt
+!/.github/workflows/*.yml
 !/docs/**
 
 # Application, command line, build tooling and regression tests.
