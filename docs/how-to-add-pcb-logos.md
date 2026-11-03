@@ -55,6 +55,8 @@ Each import, variant addition, deletion or preset update uses one recoverable tr
 
 The first import adds scoped `.gitattributes` rules: `assets/logos/** -text` preserves source bytes, and generated `Logo_*.kicad_mod` files in this library use LF endings. Existing Git LFS filters remain in effect. These rules keep integrity hashes stable when teammates use different `core.autocrlf` settings.
 
+Logo operations also keep the nested `assets/logos/` tree eligible for Git tracking, including libraries that ignore every file unless explicitly allowed. Necessary `.gitignore` changes are part of the same recoverable transaction and commit as the logo operation. Saving size presets applies the same storage rules, even before the first family exists. See [Portable Library Data](library-portability.md) for moving or cloning a library to another computer.
+
 ## Verification
 
 Run `python -m unittest discover -s src/tests -p 'test_logo*.py' -v` for contour, family, GUI and real two-client Git tests. Native SVG export is exercised automatically when KiCad 9/10 is installed at the usual Windows path. Set `KICAD_CLI_9` or `KICAD_CLI_10` to the respective executable to test another installation or operating system. Missing versions are reported as skipped tests.
