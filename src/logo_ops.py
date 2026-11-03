@@ -17,7 +17,20 @@ def _write(path, data):
 
 
 def _preserve_logo_bytes(library):
-    """Keep immutable source hashes and generated hashes stable across Git clients."""
+    """Keep complete logo families tracked and their hashes stable across clients."""
+    ignore = library.root / ".gitignore"
+    ignored = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    # Append explicit parent-directory rules so allowlist-style libraries also
+    # track nested recipes, normalized contours and original artwork.
+    rules = ["!/assets/", "!/assets/logos/", "!/assets/logos/**", "!/.gitattributes"]
+    # Rules must follow any existing exclusions; an earlier occurrence can be
+    # overridden by a later user rule.
+    marker = "# Keep managed PCB logo sources and metadata portable."
+    block = marker + "\n" + "\n".join(rules) + "\n"
+    if not ignored.endswith(block):
+        if ignored and not ignored.endswith("\n"):
+            ignored += "\n"
+        _write(ignore, (ignored + block).encode("utf-8"))
     path = library.root / ".gitattributes"
     content = path.read_text(encoding="utf-8") if path.exists() else ""
     footprint_pattern = library.footprints.relative_to(library.root).as_posix() + "/Logo_*.kicad_mod"
@@ -101,6 +114,7 @@ def add_variants(library, identifier, sizes, selections, expected, cancel=None):
         if not family:
             raise LogoError("Logo family no longer exists.")
         geometry = stored_geometry(library, family)
+        _preserve_logo_bytes(transaction.staged)
         plans, skipped = _variants(transaction.staged, identifier, family.name, geometry, sizes, selections,
                                     family.description, family.keywords, cancel)
         _save_plans(transaction.staged, identifier, plans, cancel)
@@ -145,4 +159,5 @@ def save_presets(library, sizes, expected):
         path = library.root / name
         if (file_hash(path) if path.exists() else None) != expected:
             raise LogoError("Logo presets changed. Reload before saving.")
+        _preserve_logo_bytes(transaction.staged)
         _write(transaction.staged.root / name, json_bytes({"version": 1, "sizes": sizes}))

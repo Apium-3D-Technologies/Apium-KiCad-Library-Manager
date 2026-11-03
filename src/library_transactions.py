@@ -94,8 +94,9 @@ def release_stale_lock(library):
 
 def asset_paths(library, include_models=True, include_logo_sources=True):
     paths = [library.symbols]
-    if (library.root / ".gitattributes").is_file():
-        paths.append(library.root / ".gitattributes")
+    for name in (".gitattributes", ".gitignore"):
+        if (library.root / name).is_file():
+            paths.append(library.root / name)
     for directory in ((library.footprints, library.models) if include_models else (library.footprints,)):
         if directory.exists():
             paths.extend(p for p in directory.rglob("*") if p.is_file() and not p.name.endswith(".bak"))

@@ -283,6 +283,62 @@ class LogoTests(unittest.TestCase):
         self.assertFalse(any(v.modified for v in family.variants))
         self.assertEqual((library.logo_assets / identifier / "source.svg").read_bytes(), self.converted.source)
 
+    def configure_allowlist_library(self):
+        (self.library.root / ".gitignore").write_text(
+            "*\n!.gitignore\n!Test.kicad_sym\n!Test.pretty\n!Test.pretty/*.kicad_mod\n"
+            "!assets\n!assets/*.png\n!assets/*.svg\n", encoding="utf-8")
+        self.library = GitService(replace(self.library, git=config.GitSettings(
+            enabled=True, author_name="Test", author_email="test@example.com", sync_mode="manual"))).configure()
+        return GitService(self.library).backend
+
+    def test_allowlist_import_is_portable_after_clone_without_machine_settings(self):
+        backend = self.configure_allowlist_library()
+        before = int(backend.run(self.library.root, "rev-list", "--count", "HEAD").text)
+        identifier = self.create()
+        self.assertEqual(int(backend.run(self.library.root, "rev-list", "--count", "HEAD").text), before + 1)
+        tracked = set(backend.tracked(self.library.root))
+        prefix = "assets/logos/" + identifier + "/"
+        for name in ("logo.json", "source.svg", "geometry.json", "preview.png"):
+            self.assertIn(prefix + name, tracked)
+        self.assertTrue(any(path.startswith(prefix + "variants/") for path in tracked))
+        self.assertIn("assets/logos/presets.json", tracked)
+        self.assertIn(".gitattributes", tracked)
+        clone = self.base / "Another computer" / "Übertragene Bibliothek"
+        backend.run(self.base, "-c", "core.autocrlf=true", "clone", self.library.root, clone)
+        # The old working tree and the external import image are unavailable.
+        self.assertTrue(self.library.root.resolve().is_relative_to(self.base.resolve()))
+        self.library.root.rename(self.base / "old-machine-unavailable")
+        self.source.unlink()
+        with patch("apium_lib.config.SettingsStore.load", side_effect=AssertionError("Machine settings used")), \
+             patch("apium_lib.logo_geometry.convert_logo", side_effect=AssertionError("Source rerendered")):
+            library = config.LibraryPaths.discover(clone)
+            validate_assets(library)
+            added, skipped = add_variants(library, identifier, [15], [("B", "CuMask")], family_state(library, identifier))
+        self.assertEqual((added, skipped), (1, 0))
+        self.assertEqual(len(families(library)[0].variants), 2)
+        self.assertFalse(any(variant.modified for variant in families(library)[0].variants))
+        for path in library.logo_assets.rglob("*.json"):
+            self.assertNotIn(str(self.base), path.read_text(encoding="utf-8"))
+
+    def test_presets_under_allowlist_are_committed_without_a_logo_family(self):
+        backend = self.configure_allowlist_library()
+        save_presets(self.library, [4, 8, 12], None)
+        self.assertIn("assets/logos/presets.json", backend.tracked(self.library.root))
+        self.assertEqual(load_presets(self.library), [4, 8, 12])
+        self.assertEqual(families(self.library), [])
+        backend.clean(self.library.root)
+
+    def test_failed_import_rolls_back_ignore_rules_and_logo_assets(self):
+        self.configure_allowlist_library()
+        before = (self.library.root / ".gitignore").read_bytes()
+        with patch("apium_lib.git_service.GitService.commit", side_effect=RuntimeError("failure")):
+            with self.assertRaises(RuntimeError):
+                self.create()
+        self.assertEqual((self.library.root / ".gitignore").read_bytes(), before)
+        self.assertFalse((self.library.root / ".gitattributes").exists())
+        self.assertEqual(families(self.library), [])
+        GitService(self.library).backend.clean(self.library.root)
+
     def test_native_kicad_export_10(self):
         self.native_export("10.0")
 
