@@ -14,6 +14,7 @@ from apium_lib.library_ops import update_symbol_and_footprint_pins
 from apium_lib.library_transactions import state_dir
 from apium_lib.kicad_migrations import structure
 from apium_lib.sexpr import parse
+from apium_lib.commit_messages import FOOTER
 
 
 OLD = '''(module "Part" (layer F.Cu) (tedit 1234)
@@ -58,6 +59,10 @@ class ExternalChangesTests(unittest.TestCase):
     def assert_clean(self):
         self.backend.clean(self.root, self.library.git.branch)
         self.assertFalse((state_dir(self.library) / "transaction.json").exists())
+        message = self.backend.run(self.root, "log", "-1", "--format=%B").text
+        self.assertTrue(message.startswith("aklm: "))
+        self.assertEqual(message.splitlines()[-1], FOOTER)
+        self.assertEqual(message.count(FOOTER), 1)
 
     def test_pure_upgrade_is_automatic_and_remapping_is_separate(self):
         self.assertEqual(structure(parse(OLD)), structure(parse(NEW)))
@@ -66,7 +71,7 @@ class ExternalChangesTests(unittest.TestCase):
             self.assertTrue(update_symbol_and_footprint_pins(
                 self.library.symbols, "Part", self.fp, {"1": "A1"}, {"1": "A1"}))
         subjects = self.backend.run(self.root, "log", "-2", "--format=%s").text.splitlines()
-        self.assertEqual(subjects, ["fix: Update pin and pad mapping", "chore: Adopt KiCad format migration"])
+        self.assertEqual(subjects, ["aklm: Update pin and pad mapping", "aklm: Adopt KiCad format migration"])
         self.assertIn('(pad "A1"', self.fp.read_text())
         self.assert_clean()
 

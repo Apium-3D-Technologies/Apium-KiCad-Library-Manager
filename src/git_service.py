@@ -9,6 +9,7 @@ import tempfile
 from .git_backend import GitBackend, GitError
 from .library_transactions import LibraryTransaction, state_dir, validate_assets
 from .sexpr import ensure_part_ids
+from .commit_messages import format_commit_message
 
 
 def validate_remote_url(url):
@@ -112,16 +113,11 @@ class GitService:
 
     def commit(self, paths, message, operation_id, details=None):
         root = self.library.root
+        message = format_commit_message(message, details, operation_id)
         self.backend.run(root, "add", "--", *paths)
         if not self.backend.run(root, "diff", "--cached", "--quiet", check=False).code:
             return
-        if not re.match(r"^[a-z]+: ", message):
-            raise ValueError("Invalid commit message")
-        import textwrap
-        from .git_backend import redact
-        body = "\n".join(textwrap.fill(redact(line).replace("\n"," "),width=72) for line in (details or []))
-        body += "\n\nApium-Operation: " + operation_id
-        self.backend.run(root, "commit", "--only", "-m", message, "-m", body.strip(), "--", *paths)
+        self.backend.run(root, "commit", "--only", "-m", message, "--", *paths)
 
     def history(self, limit=100):
         return self.backend.run(self.library.root, "log", f"-{limit}", "--format=%h  %an  %ad  %s", "--date=short").text
@@ -180,7 +176,7 @@ class GitService:
                 self.backend.run(root, "lfs", "install", "--local")
             validate_assets(library)
             self.backend.run(root, "add", "--", *paths)
-            self.backend.run(root, "commit", "-m", "feat: Track library assets")
+            self.backend.run(root, "commit", "-m", format_commit_message("feat: Track library assets"))
         self.preflight()
         if self.lfs_needed():
             self.backend.run(root, "lfs", "install", "--local")

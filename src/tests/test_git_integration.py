@@ -21,6 +21,7 @@ from apium_lib.sexpr import parse, set_properties, ensure_part_ids, symbol_recor
 from apium_lib.sync_service import SyncCoordinator
 from apium_lib.pin_modes import symbol_snapshot
 from apium_lib.library_ops import update_symbol_pin_modes
+from apium_lib.commit_messages import FOOTER
 
 SYMBOL = '(kicad_symbol_lib (version 20251024) (generator "test")\n (symbol "R" (property "Value" "10k") (property "MPN" "ABC") (property "Footprint" "Test:R") (future_field "preserved") (symbol "R_1_1" (pin passive line (at 0 0 0) (length 2.54) (name "A") (number "1")))))'
 FOOTPRINT = '(footprint "R" (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))'
@@ -65,6 +66,22 @@ class GitIntegrationTests(unittest.TestCase):
     def edit(self,library,values):
         with config.library_scope(library):
             self.assertTrue(update_symbol_properties(library.symbols,"R",values))
+
+    def assert_manager_messages(self, library):
+        messages = self.backend.run(library.root, "log", "--format=%B%x1e").text.split("\x1e")
+        for message in filter(None, (part.strip() for part in messages)):
+            self.assertTrue(message.startswith("aklm: "), message)
+            self.assertEqual(message.splitlines()[-1], FOOTER)
+            self.assertEqual(message.count(FOOTER), 1)
+
+    def test_initialization_and_property_commits_use_manager_format(self):
+        library = self.configure()
+        self.assert_manager_messages(library)
+        self.edit(library, {"Value": "22k"})
+        self.assert_manager_messages(library)
+        message = self.backend.run(library.root, "log", "-1", "--format=%B").text
+        self.assertTrue(message.startswith("aklm: Update part properties\n"))
+        self.assertIn("Apium-Operation: ", message)
 
     def test_pin_mode_commit_changes_only_type_atom(self):
         library = self.configure()
@@ -281,6 +298,25 @@ class GitIntegrationTests(unittest.TestCase):
         self.assertIn("John Doe",authors)
         self.assertIn("Julian",authors)
         self.assertFalse(self.backend.run(first.root,"rev-list","--merges","HEAD").text)
+        self.assert_manager_messages(first)
+
+    def test_sync_formats_legacy_messages_and_preserves_body_and_author(self):
+        first, second, _ = self.clients()
+        text = set_properties(first.symbols.read_text(encoding="utf-8"), "R", {"Value": "22k"})
+        first.symbols.write_text(text, encoding="utf-8")
+        self.backend.run(first.root, "add", "--", first.symbols.relative_to(first.root).as_posix())
+        self.backend.run(first.root, "commit", "-m", "fix: Legacy property update", "-m",
+                         "Keep this existing explanation.\n\nApium-Operation: legacy-identity")
+        identity = self.backend.run(first.root, "show", "-s", "--format=%an <%ae>%n%aI", "HEAD").text
+        self.edit(second, {"MPN": "Remote MPN"})
+        SyncCoordinator(second).sync(publish=True)
+        self.assertEqual(SyncCoordinator(first).sync(publish=True)["state"], "current")
+        self.assert_manager_messages(first)
+        message = self.backend.run(first.root, "log", "-1", "--format=%B").text
+        self.assertTrue(message.startswith("aklm: Legacy property update\n"))
+        self.assertIn("Keep this existing explanation.", message)
+        self.assertIn("Apium-Operation: legacy-identity", message)
+        self.assertEqual(self.backend.run(first.root, "show", "-s", "--format=%an <%ae>%n%aI", "HEAD").text, identity)
 
     def test_conflict_defer_resume_and_remote_choice(self):
         first,second,_ = self.clients()

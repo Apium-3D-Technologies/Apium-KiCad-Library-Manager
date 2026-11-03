@@ -11,6 +11,7 @@ from .git_service import GitService
 from .library_transactions import RepositoryLock, state_dir, atomic_json, relocated, validate_assets
 from .semantic_merge import merge_file, coupled_geometry_conflicts, apply_geometry_overrides, coupled_logo_conflicts
 from .sexpr import parse
+from .commit_messages import format_commit_message
 
 
 class SyncCoordinator:
@@ -156,7 +157,7 @@ class SyncCoordinator:
                     author = self.backend.run(root,"show","-s","--format=%an <%ae>",commit).text
                     date = self.backend.run(root,"show","-s","--format=%aI",commit).text
                     message = self.backend.run(root,"show","-s","--format=%B",commit).text
-                    self.backend.run(candidate,"commit","--author",author,"-m",message,env={"GIT_AUTHOR_DATE":date})
+                    self.backend.run(candidate,"commit","--author",author,"-m",format_commit_message(message),env={"GIT_AUTHOR_DATE":date})
                 self._hydrate(candidate_library)
                 validate_assets(candidate_library)
             self._hydrate(candidate_library)
