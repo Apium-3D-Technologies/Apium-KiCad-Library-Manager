@@ -1,4 +1,4 @@
-"""Release binaries and uploads must match all five required native targets."""
+"""Release binaries and uploads must match all four required native targets."""
 import json
 from pathlib import Path
 import struct
@@ -49,6 +49,13 @@ class ReleaseArtifactTests(unittest.TestCase):
             self.package(target)
         return self.root / "release"
 
+    def test_release_targets_exclude_linux_arm(self):
+        self.assertEqual(set(release.TARGETS), {
+            "win_amd64", "mac_amd64", "mac_arm64", "linux_amd64",
+        })
+        with self.assertRaisesRegex(ValueError, "Unsupported release target"):
+            release.archive_name("linux_arm64")
+
     def test_all_formats_preserve_binary_license_metadata_and_execute_mode(self):
         for target in release.TARGETS:
             path = self.package(target)
@@ -82,15 +89,15 @@ class ReleaseArtifactTests(unittest.TestCase):
     def test_manifest_rejects_missing_extra_and_corrupted_archives(self):
         directory = self.complete_release()
         paths = release.manifest(directory)
-        self.assertEqual(len(paths), 6)
-        self.assertEqual(len(paths[-1].read_text().splitlines()), 5)
+        self.assertEqual(len(paths), 5)
+        self.assertEqual(len(paths[-1].read_text().splitlines()), 4)
         archive = paths[0]
         original = archive.read_bytes()
         archive.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "checksum"):
             release.manifest(directory)
         archive.write_bytes(original)
-        extra = directory / "unexpected.zip"
+        extra = directory / (release.PREFIX + "linux_arm64.tar.gz")
         extra.touch()
         with self.assertRaisesRegex(ValueError, "unexpected"):
             release.manifest(directory)
