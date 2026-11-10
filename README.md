@@ -19,13 +19,13 @@ Import components by their LCSC number, review and correct their data, and share
 
 | Command | Action |
 | --- | --- |
-| `task setup` | Create `.venv` if needed and install the application and build tools. |
+| `task setup` | Create `.venv` and install missing application/build dependencies only if needed. |
 | `task run` | Start the application. |
 | `task test` | Run all tests with Qt in offscreen mode. |
 | `task build` | Create a native distributable binary for the current OS and architecture in `dist/`. |
 | `task dev` | Run all tests, then start the application if they pass. |
 
-Each task sets up `.venv` and installs the required application and build dependencies automatically. Manual activation is not required. Builds target the current operating system and architecture.
+Each task reuses the existing `.venv`. A quick local check skips setup when the application and its dependencies are already installed; pip only runs when the environment or required packages are missing. Manual activation is not required. Builds target the current operating system and architecture. To explicitly refresh dependencies after changing `pyproject.toml`, use `task --force setup`.
 
 ---
 
@@ -57,4 +57,4 @@ Each task sets up `.venv` and installs the required application and build depend
 
 
 ### License
-Apium KiCad Library Manager is licensed under the [GNU Affero General Public License, version 3](LICENSE).
+`Apium KiCad Library Manager` is licensed under the [GNU Affero General Public License, version 3](LICENSE).
