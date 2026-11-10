@@ -3,39 +3,28 @@
 !*/
 
 # Repository configuration and documentation.
-!/.gitignore
-!/.gitattributes
-!/README.md
+!/docs/**
 !/LICENSE*
+!/README.md
+!/.gitignore
+!/Taskfile.yml
+!/.gitattributes
 !/pyproject.toml
 !/requirements.txt
 !/.github/workflows/*.yml
-!/docs/**
 
 # Application, command line, build tooling and regression tests.
 !/src/**/*.py
-!/src/tests/fixtures/pin_mode_examples.kicad_sym
-!/src/build.spec
 !/src/setup.cfg
+!/src/build.spec
 !/src/MANIFEST.in
-!/scripts/setup.ps1
 !/scripts/setup.sh
-!/scripts/build.ps1
 !/scripts/build.sh
-!/scripts/update_search_keywords.py
+!/scripts/setup.ps1
+!/scripts/build.ps1
+!/src/tests/fixtures/*.kicad_sym
 !/scripts/check_ai_pin_matching.py
+!/scripts/update_search_keywords.py
 
 # Icons and other application resources live here exclusively.
 !/resource/**
-
-# Keep generated files excluded even within allowed source directories.
-**/__pycache__/
-**/*.py[cod]
-**/*.egg-info/
-**/*.bak
-/.venv/
-/venv/
-/build/
-/dist/
-/.pytest_cache/
-/~tmp/
