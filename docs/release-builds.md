@@ -1,16 +1,15 @@
 # Native binary releases
 
-The [GitHub Actions workflow](../.github/workflows/release.yml) builds five native binaries when **any tag is pushed to GitHub**. A branch push does not publish a release.
+The [GitHub Actions workflow](../.github/workflows/release.yml) builds four native binaries when **any tag is pushed to GitHub**. A branch push does not publish a release.
 
 | Target | Native runner | Release download |
 | --- | --- | --- |
 | Windows AMD64 | `windows-2022` | `Apium_KiCad_Library_Manager_win_amd64.zip` |
 | macOS AMD64 / Intel | `macos-15-intel` | `Apium_KiCad_Library_Manager_mac_amd64.tar.gz` |
-| macOS ARM64 / Apple Silicon | `macos-14` | `Apium_KiCad_Library_Manager_mac_arm64.tar.gz` |
+| macOS ARM64 / Apple Silicon | `macos-15` | `Apium_KiCad_Library_Manager_mac_arm64.tar.gz` |
 | Ubuntu AMD64 | `ubuntu-22.04` | `Apium_KiCad_Library_Manager_linux_amd64.tar.gz` |
-| Ubuntu ARM64 | `ubuntu-22.04-arm` | `Apium_KiCad_Library_Manager_linux_arm64.tar.gz` |
 
-Windows ARM64 is intentionally excluded: upstream PyQt5 does not provide a Windows ARM64 wheel, and this workflow does not substitute a community build. Ubuntu's native PyQt5 and Qt SVG packages support both Linux architectures. They are installed into a system-site-packages virtual environment using Ubuntu's Python; Windows and macOS use Python 3.12 and the upstream wheels. The runner architectures are documented in [GitHub's runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Ubuntu provides [Qt SVG bindings](https://packages.ubuntu.com/jammy/python3-pyqt5.qtsvg) for the Linux builds.
+Linux ARM64 and Windows ARM64 are excluded from releases. Ubuntu's native PyQt5 and Qt SVG packages are installed into a system-site-packages virtual environment using Ubuntu's Python; Windows and macOS use Python 3.12 and the upstream wheels. The Linux build also installs `python3-cairo` to satisfy the `pycairo` dependency of the runner's system PyGObject package, which is visible to `pip check` in this environment. The runner architectures are documented in [GitHub's runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Ubuntu provides [Qt SVG bindings](https://packages.ubuntu.com/jammy/python3-pyqt5.qtsvg) and [Python Cairo bindings](https://packages.ubuntu.com/jammy/python3-cairo) for the Linux build.
 
 Each archive contains the executable, `LICENSE`, and `BUILD.json` identifying the target, Git commit, tag and Python version. Unix archives preserve executable permissions. Python, Qt and application resources are embedded by the existing PyInstaller build; installed Python is not required to run a download. macOS output remains a standalone executable, rather than an `.app` or DMG. Git and optional Git LFS remain external tools.
 
@@ -34,8 +33,8 @@ All tag names trigger builds. Semantic-version tags containing a prerelease suff
 
 - Every build runs packaging tests, imports the GUI dependencies, and uses the existing `src/build.py` native build.
 - The package step checks both the interpreter architecture and the PE, Mach-O or ELF executable header. It then starts the actual bundled GUI in offscreen mode with isolated, empty settings, and requires a successful exit.
-- Each runner uploads its archive and checksum. The release job requires the complete five-target set and verifies every checksum before creating `SHA256SUMS`.
-- Publication uses a draft until all six download assets (five archives plus `SHA256SUMS`) have uploaded. Failed builds produce no release; an interrupted upload leaves an unpublished draft. Rerunning failed jobs can finish that draft.
+- Each runner uploads its archive and checksum. The release job requires the complete four-target set and verifies every checksum before creating `SHA256SUMS`.
+- Publication uses a draft until all five download assets (four archives plus `SHA256SUMS`) have uploaded. Failed builds produce no release; an interrupted upload leaves an unpublished draft. Rerunning failed jobs can finish that draft.
 - A release that is already published is left unchanged on reruns. Publish changed binaries under a new tag.
 
 Only the release job receives `contents: write`; build jobs have read access. The workflow uses the repository's automatic `GITHUB_TOKEN`, with no additional personal access token required. Actions must be enabled, and organization/repository policies must permit this workflow and its release permissions. Referenced GitHub actions are pinned to commit SHAs.
@@ -48,7 +47,7 @@ Once the workflow is on the default branch, choose **Run workflow** on a branch 
 gh workflow run release.yml --ref main
 ```
 
-A manual branch run builds and uploads all five target artifacts but skips the release job. A run explicitly targeting a tag can publish its release. Build artifacts are retained for 14 days; published release downloads remain attached to their release.
+A manual branch run builds and uploads all four target artifacts but skips the release job. A run explicitly targeting a tag can publish its release. Build artifacts are retained for 14 days; published release downloads remain attached to their release.
 
 Local checks for the platform-independent packaging logic:
 

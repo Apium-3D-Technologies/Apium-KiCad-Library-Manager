@@ -20,7 +20,7 @@ if __package__:
 else:
     from build import binary_name
 
-TARGETS = ("win_amd64", "mac_amd64", "mac_arm64", "linux_amd64", "linux_arm64")
+TARGETS = ("win_amd64", "mac_amd64", "mac_arm64", "linux_amd64")
 PREFIX = "Apium_KiCad_Library_Manager_"
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -30,16 +30,12 @@ jobs:
             python_arch: x64
             python: .venv/bin/python
           - target: mac_arm64
-            runner: macos-14
+            runner: macos-15
             python_arch: arm64
             python: .venv/bin/python
           - target: linux_amd64
             runner: ubuntu-22.04
             python_arch: x64
-            python: .venv/bin/python
-          - target: linux_arm64
-            runner: ubuntu-22.04-arm
-            python_arch: arm64
             python: .venv/bin/python
     defaults:
       run:
@@ -68,7 +64,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            python3-venv python3-pyqt5 python3-pyqt5.qtsvg \
+            python3-venv python3-pyqt5 python3-pyqt5.qtsvg python3-cairo \
             libgl1 libxcb-xinerama0 libxkbcommon-x11-0
           /usr/bin/python3 -m venv --system-site-packages .venv
 
@@ -122,7 +118,7 @@ jobs:
           pattern: binary-*
           path: release
           merge-multiple: true
-      - name: Verify all five archives and publish
+      - name: Verify all four archives and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 src/release_artifacts.py publish
