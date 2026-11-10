@@ -9,7 +9,7 @@ Import components by their LCSC number, review and correct their data, and share
 ### Main benefits
 - **One team, one library** - Consistent parts across every engineer in every project
 - **Fix once, reuse everywhere** - Share corrections/modifications easily
-- **Change history** - Track and sync changes with Git (no manual cli interaction required)
+- **Version history** - Track and sync changes with Git (no manual cli interaction required)
 - **Custom parts** - Keep your own custom components in the same library
 - **Logos and Graphics** - Reusable artwork, generate multiple sizes and layers automatically
 
