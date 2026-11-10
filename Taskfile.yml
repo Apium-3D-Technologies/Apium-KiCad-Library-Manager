@@ -1,0 +1,47 @@
+version: '3'
+
+vars:
+  # Override with e.g. task setup PYTHON=/path/to/python3.12.
+  PYTHON: '{{if eq OS "windows"}}python{{else}}python3{{end}}'
+  VENV_PYTHON: './.venv/{{if eq OS "windows"}}Scripts/python.exe{{else}}bin/python{{end}}'
+
+tasks:
+  setup:
+    desc: Create .venv if needed and install the application and build tools
+    run: once
+    cmds:
+      - task: venv
+      - '"{{.VENV_PYTHON}}" -m pip install -e ".[build]"'
+
+  run:
+    desc: Set up the environment and start the application
+    cmds:
+      - task: setup
+      - '"{{.VENV_PYTHON}}" src/main.py {{.CLI_ARGS}}'
+
+  test:
+    desc: Set up the environment and run all tests
+    env:
+      QT_QPA_PLATFORM: offscreen
+    cmds:
+      - task: setup
+      - '"{{.VENV_PYTHON}}" -m unittest discover -s src/tests -v'
+
+  build:
+    desc: Set up the environment and build a binary for this OS and architecture
+    cmds:
+      - task: setup
+      - '"{{.VENV_PYTHON}}" src/build.py'
+
+  dev:
+    desc: Run all tests, then start the application on success
+    cmds:
+      - task: test
+      - task: run
+
+  venv:
+    internal: true
+    status:
+      - '"{{.VENV_PYTHON}}" -c "import sys; assert sys.prefix != sys.base_prefix"'
+    cmds:
+      - '"{{.PYTHON}}" -m venv .venv'
