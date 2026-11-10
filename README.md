@@ -49,9 +49,8 @@ Each task reuses the existing `.venv`. A quick local check skips setup when the 
 - [How to Add Parts](docs/how-to-add-parts.md)
 - [How to Edit Parts](docs/how-to-edit-parts.md)
 - [How to Change/Remap Pins and Pads](docs/how-to-change-remap-pins-and-pads.md)
+- [AI Pin Matching](docs/ai-pin-matching.md)
 - [Extras and PCB Logo Footprints](docs/how-to-add-pcb-logos.md)
-- [Portable Library Data](docs/library-portability.md)
-- [OpenAI Pin Matching](docs/ai-pin-matching.md)
 - [How to Use the Git Integration](docs/how-to-use-git-integration.md)
 - [Language Settings and Translations](docs/language-settings.md)
 
