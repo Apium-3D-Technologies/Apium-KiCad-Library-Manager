@@ -7,20 +7,29 @@ vars:
 
 tasks:
   setup:
-    desc: Create .venv if needed and install the application and build tools
+    desc: Ensure .venv is ready, installing only when needed
     run: once
+    # Check module availability without importing the application or running pip.
+    status:
+      - >-
+        "{{.VENV_PYTHON}}" -c
+        "import importlib.util, sys;
+        assert sys.prefix != sys.base_prefix;
+        assert all(importlib.util.find_spec(name) is not None for name in
+        ('apium_lib', 'PyQt5', 'openai', 'keyring', 'ezdxf', 'numpy',
+        'contourpy', 'shapely', 'PIL', 'PyInstaller', 'build'))"
     cmds:
       - task: venv
       - '"{{.VENV_PYTHON}}" -m pip install -e ".[build]"'
 
   run:
-    desc: Set up the environment and start the application
+    desc: Start the application, setting up the environment only if needed
     cmds:
       - task: setup
       - '"{{.VENV_PYTHON}}" src/main.py {{.CLI_ARGS}}'
 
   test:
-    desc: Set up the environment and run all tests
+    desc: Run all tests, setting up the environment only if needed
     env:
       QT_QPA_PLATFORM: offscreen
     cmds:
@@ -28,7 +37,7 @@ tasks:
       - '"{{.VENV_PYTHON}}" -m unittest discover -s src/tests -v'
 
   build:
-    desc: Set up the environment and build a binary for this OS and architecture
+    desc: Build a native binary, setting up the environment only if needed
     cmds:
       - task: setup
       - '"{{.VENV_PYTHON}}" src/build.py'
