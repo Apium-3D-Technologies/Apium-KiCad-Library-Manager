@@ -998,22 +998,14 @@ class EditTab(QWidget):
         sym_data = item.data(Qt.UserRole)
         footprint_name = self.edit_footprint.text().strip()
         
-        # Resolve footprint path
-        # Assuming footprint_name is like "Library:Footprint" or just "Footprint"
-        # Since we use a single lib "Apium-Library", we check there.
-        # But config defines config.get_library().footprints.
-        
-        if ":" in footprint_name:
-            footprint_name = footprint_name.split(":")[1]
-            
-        # We need the full path to .kicad_mod
-        from ... import config
-        fp_path = config.get_library().footprints / f"{footprint_name}.kicad_mod"
-        
-        if not fp_path.exists():
-            QMessageBox.warning(self, tr('Error'), tr('Footprint file not found:\n{p0}', p0=fp_path))
+        if footprint_name != self._form_footprint:
+            self.status_label.setText(tr("Save or discard your part changes before continuing."))
             return
-            
+        fp_path = local_footprint_path(config.get_library(), footprint_name)
+        if not fp_path or not fp_path.is_file():
+            QMessageBox.warning(self, tr('Error'), tr('Footprint file not found:\n{p0}', p0=footprint_name))
+            return
+
         # Pass symbol body directly to dialog, which now has its own parser
         library = config.get_library()
         if self._form_base != self._editor_fingerprint(library):
@@ -1040,6 +1032,8 @@ class EditTab(QWidget):
             _, name_changes, pin_number_changes, pad_number_changes, mode_changes = dlg.get_mapping_results()
 
             if pin_number_changes or name_changes or pad_number_changes or mode_changes:
+                if pad_number_changes and not self._confirm_shared():
+                    return
                 if self._save_pin_mapping(
                     config.get_library().symbols,
                     sym_data["name"],
@@ -1056,9 +1050,7 @@ class EditTab(QWidget):
                     if mode_changes: msg.append(tr('{p0} pin mode(s) updated', p0=len(mode_changes)))
                     self.status_label.setText(" & ".join(msg) + ".")
 
-                    # Refresh
-                    self.list_widget.setCurrentItem(item) 
-                    self.search_components()
+                    self._reload_selected(sym_data["name"], keep_form=True)
             else:
                  self.status_label.setText(tr('No changes made.'))
 
@@ -1066,7 +1058,29 @@ class EditTab(QWidget):
         try:
             if self._form_base != self._editor_fingerprint():
                 raise RuntimeError(tr("Library changed; reload the part before saving."))
-            success = update_symbol_and_footprint_pins(*args)
+            from ..git_dialogs import OperationDialog
+            library = config.get_library()
+            baseline = self._form_base
+
+            def operation():
+                try:
+                    with config.library_scope(library):
+                        success = update_symbol_and_footprint_pins(*args, expected_editor=baseline)
+                        if success:
+                            library_index(library.symbols)
+                        return success
+                except Exception as error:
+                    return error
+
+            self._library_operation_active = True
+            try:
+                dialog = OperationDialog(tr("Save Changes"), operation, self)
+                dialog.exec_()
+                success = dialog.result_value
+                if isinstance(success, Exception):
+                    raise success
+            finally:
+                self._library_operation_active = False
             if success:
                 self._form_base = self._editor_fingerprint()
                 if hasattr(self.window(), "git_controller"):

@@ -301,6 +301,22 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertNotEqual(observed[0][0], threading.get_ident())
         self.assertEqual(e.edit_mpn.text(), "B")
 
+    def test_pin_mapping_runs_outside_gui_thread(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        ready = threading.Event()
+        observed = []
+
+        def update(*args, **kwargs):
+            observed.append((threading.get_ident(), ready.wait(2)))
+            return True
+
+        QTimer.singleShot(20, ready.set)
+        with patch("apium_lib.gui.tabs.edit_tab.update_symbol_and_footprint_pins", side_effect=update):
+            self.assertTrue(e._save_pin_mapping())
+        self.assertTrue(observed[0][1])
+        self.assertNotEqual(observed[0][0], threading.get_ident())
+
     def test_result_links_and_copy_work_without_row_widgets(self):
         from PyQt5.QtGui import QContextMenuEvent
         from PyQt5.QtWidgets import QMenu
