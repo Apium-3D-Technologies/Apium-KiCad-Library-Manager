@@ -1,5 +1,9 @@
 """Shared, offline component keywords, quantities and cached search indexes."""
+from collections import Counter
 from copy import deepcopy
+from dataclasses import dataclass
+from hashlib import sha256
+from types import MappingProxyType
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
@@ -132,30 +136,73 @@ def refresh_keywords(text):
     return replace_spans(text, changes), preview
 
 
+def library_stamp(path):
+    stat = path.stat()
+    return (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+
+
 @lru_cache(maxsize=8)
 def _records(path, stamp):
     from .sexpr import symbol_records
-    return symbol_records(Path(path).read_text(encoding='utf-8'))
+    raw = path.read_bytes()
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    return sha256(raw).hexdigest(), symbol_records(text)
 
 
 def library_records(path):
     path = Path(path).resolve()
     if not path.exists():
         return []
-    stat = path.stat()
-    return deepcopy(_records(str(path), (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)))
+    return deepcopy(_records(path, library_stamp(path))[1])
 
 
-@lru_cache(maxsize=4096)
-def _entry(name, mpn, lcsc, items):
-    props = dict(items)
+@dataclass(frozen=True)
+class LibraryIndex:
+    path: Path
+    stamp: tuple
+    digest: str
+    rows: tuple
+    entries: tuple
+    duplicates: MappingProxyType
+
+    def search(self, query):
+        return search_symbols(self.rows, query, self.entries)
+
+
+@lru_cache(maxsize=4)
+def _index(path, stamp):
+    digest, records = _records(path, stamp)
+    rows = tuple(MappingProxyType({**r, "properties": MappingProxyType(r["properties"])})
+                 for r in records)
+    return LibraryIndex(path, stamp, digest, rows, tuple(_entry(row) for row in rows),
+                        MappingProxyType(get_duplicate_status(rows)))
+
+
+def get_duplicate_status(rows):
+    """Duplicate flags belong to the whole library, independent of filters."""
+    identifiers = [(r.get("mpn") or r["name"], r.get("lcsc") or r["properties"].get("LCSC", ""))
+                   for r in rows]
+    mpns = Counter(mpn for mpn, _ in identifiers)
+    codes = Counter(code for _, code in identifiers if code and code.upper() not in ("?", "NO LCSC"))
+    return {r["name"]: mpns[mpn] > 1 or codes[code] > 1
+            for r, (mpn, code) in zip(rows, identifiers)}
+
+
+def library_index(path):
+    path = path.resolve()
+    return _index(path, library_stamp(path))
+
+
+def _entry(symbol):
+    name, mpn, lcsc = symbol["name"], symbol.get("mpn", ""), symbol.get("lcsc", "")
+    props = symbol.get("properties", {})
     texts = [name, mpn, lcsc] + [props.get(k, '') for k in
              ('Manufacturer', 'Value', 'Package', 'Description', 'Search', 'ki_keywords')]
     values = quantities(' '.join(props.get(k, '') for k in ('Value', 'Description', 'Search', 'ki_keywords')))
     return '\n'.join(texts).casefold(), values, tuple(v.casefold() for v in (lcsc, mpn, name) if v)
 
 
-def search_symbols(symbols, query):
+def search_symbols(symbols, query, entries=None):
     query = query.strip()
     if not query:
         return symbols
@@ -165,12 +212,12 @@ def search_symbols(symbols, query):
         remainder[match.start():match.end()] = ' ' * (match.end() - match.start())
     words = ''.join(remainder).casefold().split()
     result = []
-    for symbol in symbols:
-        props = symbol.get('properties', {})
-        text, values, ids = _entry(symbol['name'], symbol.get('mpn', ''), symbol.get('lcsc', ''), tuple(sorted(props.items())))
+    folded = query.casefold()
+    if entries is None:
+        entries = map(_entry, symbols)
+    for symbol, (text, values, ids) in zip(symbols, entries):
         if not all(value in values for _, value in requested) or not all(word in text for word in words):
             continue
-        folded = query.casefold()
         rank = 0 if folded in ids else 1 if any(item.startswith(folded) for item in ids) else 2
         result.append((rank, symbol['name'].casefold(), symbol['name'], symbol))
     return [item[-1] for item in sorted(result, key=lambda item: item[:3])]
