@@ -206,8 +206,7 @@ class AIImportCoordinator(QObject):
             elif current_name:
                 window.edit_tab.load_exact_part(current_name)
             else:
-                window.edit_tab.search_components()
-            window.remove_tab.search_components()
+                window._on_tab_changed(window.tabs.currentIndex())
         window.git_controller.local_changed(job.library)
         if navigate:
             window.statusBar().showMessage(tr("Pin matching completed:") + " " + job.name)

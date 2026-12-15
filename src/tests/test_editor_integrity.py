@@ -252,6 +252,27 @@ class EditorIntegrityTests(unittest.TestCase):
         keys = ("Odoo-ID", "FT Rotation Offset", "Search")
         self.assertEqual([after.get(k) for k in keys], [before[k] for k in keys])
 
+    def test_broken_symbols_keep_settings_available(self):
+        self.symbols.write_text('(kicad_symbol_lib (symbol "unfinished"')
+        self.w = ApiumLibraryManager(self.store)
+        self.addCleanup(self.close_window)
+        self.assertTrue(self.w.settings_button.isEnabled())
+        self.assertFalse(self.w.edit_tab.isEnabled())
+
+    def test_switch_away_from_missing_library(self):
+        second = self.root / "other"
+        second.mkdir()
+        (second / "Other.pretty").mkdir()
+        (second / "Other.kicad_sym").write_text('(kicad_symbol_lib (symbol "X"))')
+        other = config.LibraryPaths.discover(second)
+        self.store.save(config.AppSettings(libraries=[self.lib, other], active_root=str(self.lib.root)))
+        self.symbols.unlink()
+        self.w = ApiumLibraryManager(self.store)
+        self.addCleanup(self.close_window)
+        self.w.library_selector.setCurrentIndex(1)
+        self.assertEqual(self.w.settings.active_library, other)
+        self.assertTrue(self.w.edit_tab.isEnabled())
+
     def test_metadata_save_preserves_multiline_model(self):
         self.a.write_text('(footprint "A" (model "external.step"\n (offset\n  (xyz 2 0 0)\n )\n '
                           '(rotate\n  (xyz 0 0 10)\n )\n))')
@@ -317,6 +338,17 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertTrue(observed[0][1])
         self.assertNotEqual(observed[0][0], threading.get_ident())
 
+    def test_index_shared_across_tabs_and_item_copies_are_isolated(self):
+        e = self.editor()
+        model = e.list_widget.model()
+        self.assertIs(model.snapshot, self.w.remove_tab.list_widget.model().snapshot)
+        e.list_widget.item(0).data(Qt.UserRole)["properties"]["Value"] = "modified"
+        self.assertEqual(model.snapshot.rows[0]["properties"]["Value"], "old")
+        with patch.object(model, "replace") as reset:
+            self.w.tabs.setCurrentWidget(self.w.remove_tab)
+            self.w.tabs.setCurrentWidget(e)
+            reset.assert_not_called()
+
     def test_result_links_and_copy_work_without_row_widgets(self):
         from PyQt5.QtGui import QContextMenuEvent
         from PyQt5.QtWidgets import QMenu
@@ -360,6 +392,32 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertEqual(e.edit_mfr.text(), "Test")
         self.assertEqual(e.edit_mpn.text(), "X")
         self.assertEqual(e.edit_package.text(), "manual")
+
+    def test_background_index_no_row_widgets_and_duplicate_flags_survive_filter(self):
+        from PyQt5.QtWidgets import QWidget
+        from apium_lib.search import library_index
+        parts = "".join(f'(symbol "P{i}" (property "MPN" "Shared") '
+                        f'(property "LCSC" "C{i}"))' for i in range(1000))
+        self.symbols.write_text("(kicad_symbol_lib " + parts + ")")
+        observed = []
+
+        def load(path):
+            observed.append(threading.get_ident())
+            return library_index(path)
+
+        with patch("apium_lib.gui.main_window.library_index", side_effect=load):
+            e = self.editor()
+            for _ in range(500):
+                if not live_tasks():
+                    break
+                QTest.qWait(10)
+        self.assertNotEqual(observed[0], threading.get_ident())
+        self.assertEqual(e.list_widget.count(), 1000)
+        self.assertLess(len(e.list_widget.findChildren(QWidget)), 20)
+        e.search_field.setText("C999")
+        e.search_components()
+        self.assertEqual(e.list_widget.count(), 1)
+        self.assertTrue(e.list_widget.model().duplicates["P999"])
 
     def test_cache_reuses_content_and_rechecks_modified_geometry(self):
         from apium_lib import footprint_summary as cache

@@ -18,6 +18,8 @@ from .settings_dialog import SettingsDialog
 from .pin_mode_dialog import PinModeMatchingDialog
 from ..pin_modes import symbol_snapshot
 from .. import config
+from ..search import library_index, library_stamp
+from .ai_tasks import BackgroundTask, cancel_task
 
 class GitToolButton(HighlightIconMixin, QToolButton):
     """Use neutral icons at rest and the SVG's original colors on hover."""
@@ -496,31 +498,68 @@ class ApiumLibraryManager(QMainWindow):
             self.tabs.widget(index).setEnabled(usable)
 
     def _refresh_library(self):
+        cancel_task(getattr(self, "_index_task", None))
+        self._index_task = None
+        self._set_library_usable(False)
+        for tab in (self.edit_tab, self.remove_tab):
+            tab._search_timer.stop()
+            tab.list_widget.setCurrentItem(None)
+            tab.list_widget.model().replace(None)
         library = self.settings.active_library
-        usable = False
-        if library:
-            try:
-                library.validate()
-                usable = True
-            except (OSError, ValueError) as error:
-                self.statusBar().showMessage(str(error))
-        self._set_library_usable(usable)
-        if not usable:
-            if not library: self.statusBar().showMessage(tr('Open Settings to add a library folder.'))
+        if not library:
+            self.statusBar().showMessage(tr('Open Settings to add a library folder.'))
             return
         self.add_tab._clear_all_fields()
-        self.edit_tab.search_components()
-        self.remove_tab.search_components()
-        self.statusBar().showMessage(tr('Active library: ') + str(library.root))
+
+        def read_index():
+            library.validate()
+            return library_index(library.symbols)
+
+        def loaded(snapshot, error):
+            self._index_task = None
+            if library != self.settings.active_library:
+                return
+            if error:
+                self.statusBar().showMessage(str(error))
+                return
+            self._set_library_usable(True)
+            for tab in (self.edit_tab, self.remove_tab):
+                tab.list_widget.model().replace(snapshot, tab.search_field.text().strip())
+            self._on_tab_changed(self.tabs.currentIndex())
+            self.statusBar().showMessage(tr('Active library: ') + str(library.root))
+            if hasattr(self, "git_controller"):
+                self.git_controller.update_controls()
+
+        try:
+            # Small libraries parse in a few milliseconds. Never hold up the first
+            # paint of a large library to parse the full KiCad document.
+            if library.symbols.is_file() and library.symbols.stat().st_size > 32768:
+                self.statusBar().showMessage(tr("Loading library…"))
+                self._index_task = BackgroundTask(read_index, self, loaded)
+                self._index_task.start()
+            else:
+                loaded(read_index(), None)
+        except (OSError, ValueError) as error:
+            loaded(None, error)
 
     def _on_tab_changed(self, idx):
         if not self._library_usable:
             return
-        current_widget = self.tabs.widget(idx)
-        if current_widget is self.edit_tab and hasattr(self,"git_controller") and self.git_controller.form_open():
+        tab = self.tabs.widget(idx)
+        if not isinstance(tab, (RemoveTab, EditTab)):
             return
-        if isinstance(current_widget, (RemoveTab, EditTab)):
-            current_widget.search_components()
+        if tab is self.edit_tab and tab.has_draft():
+            return
+        model = tab.list_widget.model()
+        try:
+            if (model.snapshot is not None and
+                    model.snapshot.stamp == library_stamp(self.settings.active_library.symbols)):
+                tab.show_result_count()
+                return
+        except OSError as error:
+            self.statusBar().showMessage(str(error))
+            return
+        tab.search_components()
 
     def _confirm_draft(self):
         if not self.edit_tab.has_draft():
