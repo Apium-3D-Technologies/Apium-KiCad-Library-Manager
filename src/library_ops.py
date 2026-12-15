@@ -366,7 +366,7 @@ def merge_symbol_into_library(
 
     if f'(symbol "{new_name}"' in target_content:
         logging.warning(f"  Warning: Symbol '{new_name}' already exists in library, skipping")
-        return True
+        return False
 
     last_paren = target_content.rfind(")")
     if last_paren == -1:
@@ -382,16 +382,19 @@ def merge_symbol_into_library(
         target_content[:last_paren].rstrip() + "\n  " + symbol_content.strip() + "\n)\n"
     )
 
-    target_lib.write_text(new_content, encoding="utf-8")
-    
-    # Verify Integrity
-    if not validate_library_format(target_lib):
-        logging.error("CRITICAL: Library corruption detected after merge! Restoring backup.")
-        if backup_lib.exists():
-            shutil.copy(str(backup_lib), str(target_lib))
+    # Validate in memory before replacing the staged file.
+    if parse(new_content).kind != "kicad_symbol_lib":
         return False
-        
+    target_lib.write_text(new_content, encoding="utf-8")
     return True
+
+
+def import_collision(part_id):
+    library = config.get_library()
+    return (any(row["name"].casefold() == part_id.casefold()
+                for row in parse_symbols_from_library(library.symbols))
+            or (library.footprints / f"{part_id}.kicad_mod").exists())
+
 
 def check_editor_version(expected):
     """Compare the locked transaction copy with the bytes used by the editor."""
@@ -586,6 +589,13 @@ def import_manual_part(
     """
     from . import config
     
+    if import_collision(part_id):
+        return False
+    if not symbol_path or not symbol_path.is_file() or (footprint_path and not footprint_path.is_file()):
+        return False
+    if model_path and not model_path.is_file():
+        return False
+
     # 1. Copy 3D Model
     if model_path and model_path.exists():
         config.get_library().models.mkdir(parents=True, exist_ok=True)
@@ -599,6 +609,8 @@ def import_manual_part(
         target_model = config.get_library().models / f"{part_id}.step"
         from .library_transactions import stage_model
         stage_model(target_model)
+        if target_model.exists():
+            return False
         try:
             shutil.copy2(model_path, target_model)
         except Exception as e:

@@ -963,5 +963,9 @@
   "Logo family changes": "Änderungen an der Logo-Familie",
   "Board-front preview · {side} / {mode}": "Platinen-Vorderansicht · {side} / {mode}",
   "Invert": "Invertieren",
-  "Crop Image": "Bild zuschneiden"
+  "Crop Image": "Bild zuschneiden",
+  "Loading library…": "Bibliothek wird geladen…",
+  "Part or footprint already exists: {name}": "Bauteil oder Footprint bereits vorhanden: {name}",
+  "Check the source files and choose an unused part ID.": "Prüfe die Quelldateien und wähle eine freie Bauteil-ID.",
+  "This footprint is shared by {parts}. Change it for all of them?": "Diese Bauteile verwenden denselben Footprint: {parts}. Für alle ändern?"
 }

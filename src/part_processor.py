@@ -16,7 +16,7 @@ from .library_ops import (
     merge_symbol_into_library, 
     copy_3d_model,
     check_footprint_pads,
-    update_symbol_properties,
+    update_symbol_properties, import_collision,
 )
 
 from typing import Tuple, Optional
@@ -146,6 +146,8 @@ def process_part(
         
         # Generate the part name/ID
         part_id = generate_part_id(part_info)
+        if import_collision(part_id):
+            return False, tr("Part or footprint already exists: {name}", name=part_id)
         logging.info(f"  Part ID: {part_id}")
 
         # Extract component value from generated symbol

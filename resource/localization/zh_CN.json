@@ -963,5 +963,9 @@
   "Logo family changes": "标志系列更改",
   "Board-front preview · {side} / {mode}": "电路板正面视图 · {side} / {mode}",
   "Invert": "反相",
-  "Crop Image": "裁剪图像"
+  "Crop Image": "裁剪图像",
+  "Loading library…": "正在加载库…",
+  "Part or footprint already exists: {name}": "元件或封装已存在：{name}",
+  "Check the source files and choose an unused part ID.": "请检查源文件并选择未使用的元件 ID。",
+  "This footprint is shared by {parts}. Change it for all of them?": "以下元件共用此封装：{parts}。是否全部更改？"
 }

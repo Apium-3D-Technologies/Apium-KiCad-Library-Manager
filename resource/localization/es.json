@@ -963,5 +963,9 @@
   "Logo family changes": "Cambios de la familia de logos",
   "Board-front preview · {side} / {mode}": "Vista frontal de placa · {side} / {mode}",
   "Invert": "Invertir",
-  "Crop Image": "Recortar imagen"
+  "Crop Image": "Recortar imagen",
+  "Loading library…": "Cargando biblioteca…",
+  "Part or footprint already exists: {name}": "Ya existe el componente o la huella: {name}",
+  "Check the source files and choose an unused part ID.": "Comprueba los archivos de origen y elige un ID de componente libre.",
+  "This footprint is shared by {parts}. Change it for all of them?": "Los siguientes componentes comparten esta huella: {parts}. ¿Cambiarla para todos?"
 }

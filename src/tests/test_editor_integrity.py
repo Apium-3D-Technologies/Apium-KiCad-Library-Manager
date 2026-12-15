@@ -111,6 +111,11 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertIsNone(ops.get_footprint_filename("Other:A"))
         self.assertIsNone(ops.get_footprint_filename("Parts:../A"))
 
+    def test_manual_duplicate_preserves_original_files(self):
+        before = self.a.read_bytes()
+        ops.import_manual_part(self.source, self.new_fp, None, "A", {"MPN": "A"})
+        self.assertEqual(self.a.read_bytes(), before)
+
     def test_delete_stale_selection_keeps_replacement(self):
         old = "3af9d33c-1d3f-4efb-9ffb-f12f22fa57dd"
         new = "3af9d33c-1d3f-4efb-9ffb-f12f22fa57de"

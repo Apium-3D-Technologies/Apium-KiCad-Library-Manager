@@ -963,5 +963,9 @@
   "Logo family changes": "Logo family changes",
   "Board-front preview · {side} / {mode}": "Board-front preview · {side} / {mode}",
   "Invert": "Invert",
-  "Crop Image": "Crop Image"
+  "Crop Image": "Crop Image",
+  "Loading library…": "Loading library…",
+  "Part or footprint already exists: {name}": "Part or footprint already exists: {name}",
+  "Check the source files and choose an unused part ID.": "Check the source files and choose an unused part ID.",
+  "This footprint is shared by {parts}. Change it for all of them?": "This footprint is shared by {parts}. Change it for all of them?"
 }
