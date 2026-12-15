@@ -88,6 +88,12 @@ class EditorIntegrityTests(unittest.TestCase):
         self.w.deleteLater()
         self.app.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_reassign_never_applies_the_original_transform(self):
+        before = self.b.read_bytes()
+        self.assertTrue(ops.save_part("A", {"Footprint": "Parts:B"}, {"x": 2}))
+        self.assertEqual(self.b.read_bytes(), before)
+        self.assertFalse(ops.save_part("missing", {}))
+
     def test_staged_deletion_does_not_fall_back_to_original_model(self):
         from apium_lib.library_transactions import LibraryTransaction, LibraryValidationError
         self.lib.models.mkdir()
@@ -100,6 +106,23 @@ class EditorIntegrityTests(unittest.TestCase):
                 transaction.materialize_model(staged)
                 staged.unlink()
         self.assertEqual(target.read_bytes(), b"test")
+
+    def test_external_library_name_never_resolves_to_local_file(self):
+        self.assertIsNone(ops.get_footprint_filename("Other:A"))
+        self.assertIsNone(ops.get_footprint_filename("Parts:../A"))
+
+    def test_delete_stale_selection_keeps_replacement(self):
+        old = "3af9d33c-1d3f-4efb-9ffb-f12f22fa57dd"
+        new = "3af9d33c-1d3f-4efb-9ffb-f12f22fa57de"
+        self.symbols.write_text(f'(kicad_symbol_lib (symbol "A" (property "ApiumPartId" "{old}")))')
+        selected = ops.parse_symbols_from_library(self.symbols)[0]
+        self.symbols.write_text(self.symbols.read_text().replace(old, new))
+        before = self.symbols.read_bytes()
+        try:
+            ops.remove_part(selected)
+        except (ValueError, RuntimeError):
+            pass
+        self.assertEqual(self.symbols.read_bytes(), before)
 
     def test_cache_reuses_content_and_rechecks_modified_geometry(self):
         from apium_lib import footprint_summary as cache

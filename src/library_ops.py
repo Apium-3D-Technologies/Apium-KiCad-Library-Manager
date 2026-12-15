@@ -9,7 +9,7 @@ from typing import List, Dict, Optional
 
 from . import config
 from .symbol_parser import PIN_MODES
-from .library_transactions import transactional
+from .library_transactions import transactional, LibraryError
 from .footprint_summary import footprint_summary
 
 
@@ -393,6 +393,22 @@ def merge_symbol_into_library(
         
     return True
 
+def check_editor_version(expected):
+    """Compare the locked transaction copy with the bytes used by the editor."""
+    if expected is None:
+        return
+    from .library_transactions import file_hash
+    library = config.get_library()
+    root, symbols_hash, path, footprint_hash = expected
+    if symbols_hash != file_hash(library.symbols):
+        raise LibraryError("Library changed; reload the part before saving.")
+    if path:
+        target = library.root / Path(path).relative_to(root)
+        actual = file_hash(target) if target.is_file() else None
+        if actual != footprint_hash:
+            raise LibraryError("Library changed; reload the part before saving.")
+
+
 def check_footprint_pads(source_dir: Path) -> bool:
     """
     Check if the downloaded footprint has unnumbered pads (empty pad numbers).
@@ -692,12 +708,11 @@ def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[
     if not lib_path.exists():
         return False
     values = dict(properties)
-    if "Value" in values and "Search" not in values:
-        values["Search"] = generate_search_value(values["Value"])
     try:
         text = lib_path.read_text(encoding="utf-8")
         previous = next(p['properties'] for p in symbol_records(text) if p['name'] == symbol_name)
-        if 'Value' in values and values.get('Search') == previous.get('Search') == generate_search_value(previous.get('Value', '')):
+        if ("Value" in values and "Search" not in values and
+                ("Search" not in previous or previous["Search"] == generate_search_value(previous.get("Value", "")))):
             values['Search'] = generate_search_value(values['Value'])
         values['ki_keywords'] = keywords({**previous, **values}, previous)
         updated = set_properties(text, symbol_name, values)
@@ -708,138 +723,118 @@ def update_symbol_properties(lib_path: Path, symbol_name: str, properties: Dict[
 
 
 @transactional("fix: Update library part", include_models=False)
-def save_part(symbol_name, properties, transform=None):
-    if not update_symbol_properties(config.get_library().symbols, symbol_name, properties):
-        return False
-    if transform is not None and properties.get("Footprint"):
-        if not update_3d_model_transform(properties["Footprint"], transform):
+def save_part(symbol_name, properties, transform=None, expected_editor=None):
+    check_editor_version(expected_editor)
+    path = config.get_library().symbols
+    if not properties or transform:
+        previous = next((row["properties"] for row in parse_symbols_from_library(path)
+                         if row["name"] == symbol_name), None)
+        if previous is None:
             return False
-    return True
+        # A transform belongs to the original footprint, never to a new reference.
+        if transform and properties.get("Footprint") == previous.get("Footprint"):
+            if not previous.get("Footprint") or not update_3d_model_transform(previous["Footprint"], transform):
+                return False
+    return not properties or update_symbol_properties(path, symbol_name, properties)
 
 
 @transactional("chore: Remove library part", lazy_models=True)
 def remove_part(symbol):
-    if not remove_symbol_from_library(config.get_library().symbols, symbol["name"]):
+    library = config.get_library()
+    current = next((row for row in parse_symbols_from_library(library.symbols)
+                    if row["name"] == symbol["name"]), None)
+    if current is None:
         return False
-    delete_footprint_and_model(symbol)
+    # A name may have been reused since the confirmation dialog was opened.
+    if (("body" in symbol and current["body"] != symbol["body"]) or
+            any(current["properties"].get(k) != v for k, v in symbol.get("properties", {}).items())):
+        raise LibraryError("Library changed; reload the part before saving.")
+    if not remove_symbol_from_library(library.symbols, current["name"]):
+        return False
+    delete_footprint_and_model(current)
     return True
+
+
+def local_footprint_path(library, reference):
+    prefix, sep, name = reference.partition(":")
+    if sep and prefix != library.footprint_name:
+        return None
+    name = name if sep else prefix
+    if not name or any(c in name for c in "/\\:"):
+        return None
+    path = library.footprints / f"{name}.kicad_mod"
+    if path.is_symlink() or not path.resolve().is_relative_to(library.footprints.resolve()):
+        return None
+    return path
 
 
 def get_footprint_filename(footprint_name: str) -> Optional[Path]:
-    if ":" in footprint_name:
-        footprint_name = footprint_name.split(":")[1]
-        
-    fp_file = config.get_library().footprints / f"{footprint_name}.kicad_mod"
-    if fp_file.exists():
-        return fp_file
-    return None
+    path = local_footprint_path(config.get_library(), footprint_name)
+    return path if path and path.is_file() else None
 
-def get_3d_model_transform(footprint_name: str) -> Dict[str, any]:
-    result = {"x": 0.0, "y": 0.0, "z": 0.0, "rot_x": 0.0, "rot_y": 0.0, "rot_z": 0.0, "native_unit": "mm"}
-    fp_file = get_footprint_filename(footprint_name)
-    if not fp_file:
-        return result
-        
-    content = fp_file.read_text(encoding="utf-8")
-    model_match = re.search(r'\(model\s+"[^"]*"(.*)\)', content, re.DOTALL)
-    if not model_match:
-        return result
-    model_body = model_match.group(1)
-    
-    # KiCad uses 'at' for offset/translation in 3D models.
-    # 'at' usually implies Inches in legacy files. 'offset' implies MM in new files.
-    # We standardize output to MM for the UI.
-    
-    # Check for 'offset' (MM)
-    offset_match = re.search(r'\(offset\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
-    if offset_match:
-        result["x"] = float(offset_match.group(1))
-        result["y"] = float(offset_match.group(2))
-        result["z"] = float(offset_match.group(3))
-    else:
-        # Check for 'at' (Inches) -> Convert to MM
-        at_match = re.search(r'\(at\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
-        if at_match:
-            result["x"] = float(at_match.group(1)) * 25.4
-            result["y"] = float(at_match.group(2)) * 25.4
-            result["z"] = float(at_match.group(3)) * 25.4
-            result["native_unit"] = "inch"
 
-    rotate_match = re.search(r'\(rotate\s+\(xyz\s+([-\d\.]+)\s+([-\d\.]+)\s+([-\d\.]+)\)\)', model_body)
-    if rotate_match:
-        result["rot_x"] = float(rotate_match.group(1))
-        result["rot_y"] = float(rotate_match.group(2))
-        result["rot_z"] = float(rotate_match.group(3))
+def _model_node(text):
+    from .sexpr import parse
+    return next((n for n in parse(text).children if n.kind == "model"), None)
+
+
+def _xyz(node):
+    xyz = next(child for child in node.children if child.kind == "xyz")
+    return tuple(float(xyz.value(i)) for i in (1, 2, 3))
+
+
+def get_3d_model_transform(footprint_name):
+    result = dict(x=0., y=0., z=0., rot_x=0., rot_y=0., rot_z=0.,
+                  native_unit="mm", available=False)
+    path = get_footprint_filename(footprint_name)
+    if not path:
+        return result
+    model = _model_node(path.read_text(encoding="utf-8"))
+    if model is None:
+        return result
+    for node in model.children:
+        if node.kind in ("at", "offset"):
+            factor = 25.4 if node.kind == "at" else 1.
+            result["native_unit"] = "inch" if node.kind == "at" else "mm"
+            result["x"], result["y"], result["z"] = (v * factor for v in _xyz(node))
+        elif node.kind == "rotate":
+            result["rot_x"], result["rot_y"], result["rot_z"] = _xyz(node)
+    result["available"] = True
     return result
 
-def update_3d_model_transform(footprint_name: str, transform: Dict[str, float]) -> bool:
-    fp_file = get_footprint_filename(footprint_name)
-    if not fp_file:
-        logging.error(f"Footprint file not found: {footprint_name}")
+
+def update_3d_model_transform(footprint_name, transform):
+    """Patch only edited axes of the first model, including multiline legacy files."""
+    from .sexpr import replace_spans
+    path = get_footprint_filename(footprint_name)
+    if not path:
         return False
-        
-    content = fp_file.read_text(encoding="utf-8")
-    
-    # Find model block
-    start_idx = content.find('(model "')
-    if start_idx == -1:
-        logging.warning("No model definition found in footprint.")
+    text = path.read_bytes().decode("utf-8")
+    model = _model_node(text)
+    if model is None:
         return False
-        
-    parens = 0
-    end_idx = -1
-    for i in range(start_idx, len(content)):
-        char = content[i]
-        if char == '(':
-            parens += 1
-        elif char == ')':
-            parens -= 1
-            if parens == 0:
-                end_idx = i + 1
-                break
-                
-    if end_idx == -1:
-        return False
-    model_block = content[start_idx:end_idx]
-    
-    def xyz_str(x, y, z):
-        return f"(xyz {x} {y} {z})"
-        
-    # Handle Offset/At
-    # Check if 'at' exists first, as it's standard
-    at_pattern = r'\(at\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
-    offset_pattern = r'\(offset\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
-    
-    # If using 'at', we MUST write INCHES
-    new_at_inch = f"(at {xyz_str(transform['x']/25.4, transform['y']/25.4, transform['z']/25.4)})"
-    
-    # If using 'offset', we MUST write MM
-    new_offset_mm = f"(offset {xyz_str(transform['x'], transform['y'], transform['z'])})"
-    
-    if re.search(at_pattern, model_block):
-        # Update existing 'at' with Inches
-        model_block = re.sub(at_pattern, new_at_inch, model_block)
-    elif re.search(offset_pattern, model_block):
-        # Update existing 'offset' with MM
-        model_block = re.sub(offset_pattern, new_offset_mm, model_block)
-    else:
-        # Default Insert:
-        # If file uses (module ...), default to 'at' (Inches).
-        # Fallback to 'at' (Inches)
-        model_block = model_block[:-1] + f"\n    {new_at_inch})"
-        
-    # Handle Rotate
-    rotate_pattern = r'\(rotate\s+\(xyz\s+[-\d\.]+\s+[-\d\.]+\s+[-\d\.]+\)\)'
-    new_rotate = f"(rotate {xyz_str(transform['rot_x'], transform['rot_y'], transform['rot_z'])})"
-    
-    if re.search(rotate_pattern, model_block):
-        model_block = re.sub(rotate_pattern, new_rotate, model_block)
-    else:
-        model_block = model_block[:-1] + f"\n    {new_rotate})"
-        
-    new_content = content[:start_idx] + model_block + content[end_idx:]
-    fp_file.write_text(new_content, encoding="utf-8")
+    changes = []
+    for field, names in (("offset", ("x", "y", "z")), ("rotate", ("rot_x", "rot_y", "rot_z"))):
+        if not any(k in transform for k in names):
+            continue
+        nodes = [n for n in model.children if n.kind == field or (field == "offset" and n.kind == "at")]
+        if not nodes:
+            coords = " ".join(str(transform.get(k, 0)) for k in names)
+            changes.append((model.end - 1, model.end - 1, f" ({field} (xyz {coords}))"))
+            continue
+        if len(nodes) > 1:
+            return False
+        node = nodes[0]
+        xyz = next((c for c in node.children if c.kind == "xyz"), None)
+        if xyz is None or len(xyz.atoms) != 4:
+            return False
+        for key, (_, start, end) in zip(names, xyz.atoms[1:]):
+            if key in transform:
+                value = transform[key] / 25.4 if node.kind == "at" else transform[key]
+                changes.append((start, end, str(value)))
+    path.write_bytes(replace_spans(text, changes).encode("utf-8"))
     return True
+
 
 def _find_sexpr_end(content: str, start_idx: int) -> int:
     depth = 0
@@ -1018,8 +1013,10 @@ def update_symbol_and_footprint_pins(
     pad_mapping: Dict[str, str],
     name_mapping: Dict[str, str] = None,
     mode_mapping: Dict[str, str] = None,
+    expected_editor=None,
 ) -> bool:
     """Update a symbol and footprint together, restoring either on write failure."""
+    check_editor_version(expected_editor)
     if not lib_path.exists() or not footprint_path.exists():
         return False
 
