@@ -158,6 +158,50 @@ class EditorIntegrityTests(unittest.TestCase):
             pass
         self.assertEqual(self.symbols.read_bytes(), before)
 
+    def test_fetch_does_not_block_or_write_to_a_new_selection(self):
+        self.symbols.write_text(self.symbols.read_text().replace('(symbol "A"',
+                                '(symbol "A" (property "LCSC" "C123")'))
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        ready = threading.Event()
+        observed = []
+
+        def fetch(*args, **kwargs):
+            observed.append((threading.get_ident(), ready.wait(2)))
+            return {"mpn": "late"}
+
+        with patch("apium_lib.gui.tabs.edit_tab.fetch_part_info", side_effect=fetch):
+            e.fetch_mpn_btn.click()
+            e.list_widget.setCurrentRow(1)
+            ready.set()
+            for _ in range(300):
+                if not live_tasks():
+                    break
+                QTest.qWait(10)
+        self.assertFalse(live_tasks())
+        self.assertTrue(observed[0][1])
+        self.assertNotEqual(observed[0][0], threading.get_ident())
+        self.assertEqual(e.edit_mpn.text(), "B")
+
+    def test_metadata_fetches_share_one_response_and_keep_manual_edits(self):
+        self.symbols.write_text(self.symbols.read_text().replace('(symbol "A"',
+                                '(symbol "A" (property "LCSC" "C123")'))
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        data = {"manufacturer": "Test", "mpn": "X", "package": "0603"}
+        with patch("apium_lib.gui.tabs.edit_tab.fetch_part_info", return_value=data) as fetch:
+            e.fetch_mfr_btn.click()
+            e.fetch_mpn_btn.click()
+            e.edit_package.setText("manual")
+            for _ in range(300):
+                if not live_tasks():
+                    break
+                QTest.qWait(10)
+        fetch.assert_called_once_with("C123", include_status=False)
+        self.assertEqual(e.edit_mfr.text(), "Test")
+        self.assertEqual(e.edit_mpn.text(), "X")
+        self.assertEqual(e.edit_package.text(), "manual")
+
     def test_cache_reuses_content_and_rechecks_modified_geometry(self):
         from apium_lib import footprint_summary as cache
         from apium_lib.library_transactions import validate_assets, LibraryValidationError

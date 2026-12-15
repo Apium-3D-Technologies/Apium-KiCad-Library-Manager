@@ -28,6 +28,7 @@ from ..pin_mode_dialog import PinModeMatchingDialog
 from ...pin_modes import symbol_snapshot
 from ..dialogs import GeometryReferenceDialog
 from ..workers import UpdateGeometryWorker
+from ..ai_tasks import BackgroundTask
 from ...utils import extract_lcsc_number
 
 class ClickableLabel(QLabel):
@@ -88,6 +89,9 @@ class EditTab(QWidget):
         
         # Component List
         self.list_widget = QListWidget()
+        self._fetch_jobs = {}
+        self._selection_version = 0
+        self._metadata_cache = None
         content_layout.addWidget(self.list_widget, stretch=2)
         
         # Editor Form
@@ -632,6 +636,7 @@ class EditTab(QWidget):
             self.status_label.setText(tr('{p0} component(s) found.', p0=len(results)))
 
     def _clear_form(self):
+        self._selection_version += 1
         self.edit_mpn.clear()
         self.edit_ref.clear() # Clear Reference
         self.edit_value.clear()
@@ -772,89 +777,89 @@ class EditTab(QWidget):
                 str(footprint) if footprint else None,
                 file_hash(footprint) if footprint else None)
 
-    def _fetch_part_data(self, target_field: str):
-        """Generic method to fetch specific part data from LCSC API."""
+    def _fetch_part_data(self, target_field):
         item = self.list_widget.currentItem()
-        if not item: return
-        sym = item.data(Qt.UserRole)
-        lcsc = sym.get("lcsc", "") or sym.get("properties", {}).get("LCSC", "")
-            
+        if not item:
+            return
+        lcsc = item.data(Qt.UserRole)["lcsc"]
         if not lcsc:
             self.status_label.setText(tr('No LCSC Number found.'))
             return
+        buttons = {"mpn": self.fetch_mpn_btn, "package": self.fetch_pkg_btn,
+                   "manufacturer": self.fetch_mfr_btn, "datasheet": self.fetch_ds_btn,
+                   "basic": self.fetch_jlc_btn}
+        fields = {"mpn": self.edit_mpn, "package": self.edit_package,
+                  "manufacturer": self.edit_mfr, "datasheet": self.edit_datasheet,
+                  "description": self.edit_desc, "basic": self.edit_jlc}
+        selected = self._selection_version
+        key = (selected, target_field == "basic")
 
+        def value(widget):
+            if isinstance(widget, QComboBox):
+                return widget.currentData()
+            return widget.text() if isinstance(widget, QLineEdit) else widget.toPlainText()
+
+        original = {name: value(widget) for name, widget in fields.items()}
+        requested = ("manufacturer", "description", "package") if target_field == "manufacturer" else (target_field,)
+        buttons[target_field].setEnabled(False)
         self.status_label.setText(tr('Fetching details...'))
-        from PyQt5.QtWidgets import QApplication
-        QApplication.processEvents()
-        
-        try:
-             info = fetch_part_info(lcsc)
-             val = info.get(target_field, "")
-             
-             if not val and target_field == "datasheet":
-                 # Try PDF URL fallback
-                 val = info.get("pdfUrl", "")
 
-             if target_field == "manufacturer":
-                 # Mfr fetch is slightly special as it updates multiple if possible (legacy behavior)
-                 mfr = info.get("manufacturer", "")
-                 desc = info.get("description", "") or info.get("productIntroEn", "")
-                 pkg = info.get("package", "")
-                 
-                 updated = []
-                 if mfr: 
-                     self.edit_mfr.setText(mfr)
-                     updated.append(tr("Manufacturer"))
-                 if desc: 
-                     self.edit_desc.setText(desc)
-                     updated.append(tr("Description"))
-                 if pkg: 
-                     self.edit_package.setText(pkg)
-                     updated.append(tr("Package"))
-                 
-                 self.status_label.setText(tr('Fetched: {p0}', p0=', '.join(updated)))
-                 return
+        def fetch():
+            if target_field == "basic":
+                return {"basic": fetch_jlcpcb_status(lcsc)}
+            return fetch_part_info(lcsc, include_status=False)
 
-             # Generic single field update
-             if val:
-                 if target_field == "mpn": self.edit_mpn.setText(val)
-                 elif target_field == "package": self.edit_package.setText(val)
-                 elif target_field == "datasheet": self.edit_datasheet.setText(val)
-                 
-                 self.status_label.setText(tr('Fetched {p0}: {p1}', p0=display_name(target_field), p1=val))
-             else:
-                 self.status_label.setText(tr('No {p0} found in API.', p0=display_name(target_field)))
-                 
-        except Exception as e:
-              self.status_label.setText(tr('Error fetching: {p0}', p0=e))
+        def apply_fields(info, error):
+            if selected != self._selection_version:
+                return
+            buttons[target_field].setEnabled(True)
+            if error:
+                self.status_label.setText(tr('Error fetching: {p0}', p0=error))
+                return
+            updated = []
+            for name in requested:
+                widget = fields[name]
+                result = info.get(name)
+                if not result or value(widget) != original[name]:
+                    continue
+                if name == "basic":
+                    index = widget.findData(result)
+                    if index < 0:
+                        continue
+                    widget.setCurrentIndex(index)
+                elif isinstance(widget, QTextEdit):
+                    widget.setPlainText(result)
+                else:
+                    widget.setText(result)
+                updated.append(display_name(name))
+            self.status_label.setText(tr('Fetched: {p0}', p0=', '.join(updated)) if updated else
+                                      tr('No {p0} found in API.', p0=display_name(target_field)))
+
+        # Package, manufacturer, MPN and datasheet share the same response.
+        # Keep at most one successful response per selection, for one minute.
+        from time import monotonic
+        if key in self._fetch_jobs:
+            self._fetch_jobs[key].append(apply_fields)
+            return
+        if not key[1] and self._metadata_cache:
+            version, until, info = self._metadata_cache
+            if version == selected and monotonic() < until:
+                apply_fields(info, None)
+                return
+
+        def completed(info, error):
+            callbacks = self._fetch_jobs.pop(key)
+            if (selected == self._selection_version and not key[1] and not error
+                    and info and info.get("mpn")):
+                self._metadata_cache = (selected, monotonic() + 60, info)
+            for callback in callbacks:
+                callback(info, error)
+
+        self._fetch_jobs[key] = [apply_fields]
+        BackgroundTask(fetch, self, completed).start()
 
     def _fetch_jlc_status(self):
-        item = self.list_widget.currentItem()
-        if not item: return
-        sym = item.data(Qt.UserRole)
-        
-        lcsc = sym.get("lcsc", "")
-        if not lcsc:
-             lcsc = sym.get("properties", {}).get("LCSC", "")
-             
-        if not lcsc:
-             self.status_label.setText(tr('No LCSC Number found.'))
-             return
-             
-        self.status_label.setText(tr('Fetching status for {p0}...', p0=lcsc))
-        from PyQt5.QtWidgets import QApplication
-        QApplication.processEvents()
-        
-        try:
-             status = fetch_jlcpcb_status(lcsc)
-             idx = self.edit_jlc.findData(status)
-             if idx >= 0:
-                 self.edit_jlc.setCurrentIndex(idx)
-                 self.status_label.setText(tr('Status: {p0}', p0=tr(status)))
-             else:
-                 self.status_label.setText(tr('Unknown status returned: {p0}', p0=tr(status)))
-        except Exception as e:
-             self.status_label.setText(tr('Error: {p0}', p0=e))
+        self._fetch_part_data("basic")
 
     def _convert_units(self, factor: float):
         """Convert offset values by a given factor."""

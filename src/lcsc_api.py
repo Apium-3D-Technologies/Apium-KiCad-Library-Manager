@@ -89,7 +89,7 @@ def search_lcsc_by_keyword(keyword: str) -> Optional[str]:
         
     return None
 
-def fetch_part_info(lcsc_number: str) -> Dict:
+def fetch_part_info(lcsc_number: str, *, include_status=True) -> Dict:
     """
     Fetch part information from LCSC API and JLCPCB API.
     
@@ -100,7 +100,7 @@ def fetch_part_info(lcsc_number: str) -> Dict:
         A dictionary containing part details. Returns minimal dict with lcsc key on failure.
     """
     # Fetch Basic/Extended status from JLCPCB
-    lib_type = fetch_jlcpcb_status(lcsc_number)
+    lib_type = fetch_jlcpcb_status(lcsc_number) if include_status else "Unknown"
     
     # Try LCSC product API
     lcsc_url = f"https://wmsc.lcsc.com/ftps/wm/product/detail?productCode={lcsc_number}"
