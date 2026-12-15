@@ -133,13 +133,14 @@ class AppSettings:
     def active_library(self):
         return next((library for library in self.libraries if str(library.root) == self.active_root), self.libraries[0] if self.libraries else None)
 
-    def validate(self):
+    def validate(self, *, selection_only=False):
         self.ai.validate()
         if self.language not in LANGUAGES:
             raise ValueError(tr("Select a supported language."))
         roots, names = set(), set()
         for library in self.libraries:
-            library.validate()
+            if not selection_only or library == self.active_library:
+                library.validate()
             root = os.path.normcase(str(library.root))
             if root in roots or library.name.casefold() in names:
                 raise ValueError(tr('Library names and folders must be unique.'))
@@ -183,8 +184,8 @@ class SettingsStore:
         if settings.language not in LANGUAGES: settings.language = "English"
         return settings
 
-    def save(self, settings):
-        settings.validate()
+    def save(self, settings, *, selection_only=False):
+        settings.validate(selection_only=selection_only)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"version": 2, "language": settings.language, "dark_mode": settings.dark_mode,
                    "active_root": settings.active_root, "libraries": [lib.to_dict() for lib in settings.libraries],

@@ -8,7 +8,9 @@ import unittest
 from unittest.mock import patch
 
 from PyQt5.QtWidgets import QApplication
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFontDatabase, QFont
+from PyQt5.QtTest import QTest
 from apium_lib import config
 from apium_lib.library_ops import copy_manual_footprint, update_symbol_properties, import_manual_part
 from apium_lib.gui.main_window import ApiumLibraryManager
@@ -149,6 +151,52 @@ class SettingsLibraryTests(unittest.TestCase):
             self.assertEqual(window.library_selector.count(),0)
             self.assertTrue(window.settings_button.isEnabled())
             self.assertFalse(window.add_tab.isEnabled())
+            self.assert_tab_navigation(window)
         finally:window.close()
+
+    def assert_tab_navigation(self, window):
+        window.show()
+        self.app.processEvents()
+        self.assertIs(window.tabs.currentWidget(), window.add_tab)
+        bar = window.tabs.tabBar()
+        for tab in (window.remove_tab, window.edit_tab, window.extras_tab, window.add_tab):
+            index = window.tabs.indexOf(tab)
+            self.assertTrue(window.tabs.isTabEnabled(index))
+            QTest.mouseClick(bar, Qt.LeftButton, pos=bar.tabRect(index).center())
+            self.assertIs(window.tabs.currentWidget(), tab)
+
+    def test_startup_selects_add_and_all_tabs_are_clickable(self):
+        self.store.save(self.settings)
+        window = ApiumLibraryManager(self.store)
+        try:
+            self.assert_tab_navigation(window)
+        finally:
+            window.close()
+
+    def test_missing_library_keeps_add_selected_and_navigation_available(self):
+        self.store.save(self.settings)
+        symbols = self.a.symbols.read_bytes()
+        self.a.symbols.unlink()
+        window = ApiumLibraryManager(self.store)
+        try:
+            self.assertIn("missing paths", window.statusBar().currentMessage())
+            with patch.object(window.edit_tab, "search_components") as edit_search, \
+                 patch.object(window.remove_tab, "search_components") as remove_search:
+                self.assert_tab_navigation(window)
+            edit_search.assert_not_called()
+            remove_search.assert_not_called()
+            for index in range(window.tabs.count()):
+                self.assertFalse(window.tabs.widget(index).isEnabled())
+            self.assertTrue(window.settings_button.isEnabled())
+            window.tabs.setCurrentWidget(window.extras_tab)
+            self.a.symbols.write_bytes(symbols)
+            window._refresh_library()
+            window.git_controller.update_controls()
+            self.assertIs(window.tabs.currentWidget(), window.extras_tab)
+            for index in range(window.tabs.count()):
+                self.assertTrue(window.tabs.widget(index).isEnabled())
+            self.assertEqual(window.edit_tab.list_widget.item(0).data(256)["name"], "AlphaPart")
+        finally:
+            window.close()
 
 if __name__=="__main__":unittest.main()

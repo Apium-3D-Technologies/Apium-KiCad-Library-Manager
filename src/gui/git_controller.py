@@ -151,8 +151,8 @@ class GitController(QObject):
         self.availability_due.pop(self.running_key,None)
         task.deleteLater()
         if self.active() and self.active().root == self.running_library.root:
-            self.window.edit_tab.setEnabled(True)
-            self.window.add_tab.setEnabled(True)
+            self.window.edit_tab.setEnabled(self.window._library_usable)
+            self.window.add_tab.setEnabled(self.window._library_usable)
             if not SyncCoordinator(self.running_library).pending():
                 self.window.edit_tab.save_btn.setEnabled(self.window.edit_tab.list_widget.currentItem() is not None)
                 self.window.remove_tab.remove_btn.setEnabled(self.window.remove_tab.list_widget.currentItem() is not None)
@@ -284,12 +284,11 @@ class GitController(QObject):
         # Keep reading enabled. Mutations fail closed while a task or journal exists.
         blocked = bool(pending) or bool(working and self.running_key == str(library.root) if library else False)
         if not blocked and getattr(self,"_was_blocked",False) and library:
-            self.window.add_tab.setEnabled(True)
+            self.window.add_tab.setEnabled(self.window._library_usable)
             self.window.edit_tab.save_btn.setEnabled(self.window.edit_tab.list_widget.currentItem() is not None)
             self.window.remove_tab.remove_btn.setEnabled(self.window.remove_tab.list_widget.currentItem() is not None)
         self._was_blocked = blocked
-        self.window.extras_tab.setEnabled(bool(library) and self.window.tabs.isTabEnabled(
-            self.window.tabs.indexOf(self.window.extras_tab)) and not blocked and not working)
+        self.window.extras_tab.setEnabled(self.window._library_usable and not blocked and not working)
         for tab,name in ((self.window.edit_tab,"save_btn"),(self.window.remove_tab,"remove_btn")):
             if blocked:
                 getattr(tab,name).setEnabled(False)

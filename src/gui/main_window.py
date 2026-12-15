@@ -58,6 +58,7 @@ class ApiumLibraryManager(QMainWindow):
         self.setWindowTitle(tr('Apium KiCad Library Manager'))
         self.resize(1250, 800)
         self.setMinimumSize(1050, 800)
+        self._library_usable = False
 
         # Set application icon
         icon_path = config.RESOURCE_DIR / "icons" / "icon.ico"
@@ -135,6 +136,7 @@ class ApiumLibraryManager(QMainWindow):
         self.tabs.addTab(self.remove_tab, tr('Remove'))
         self.tabs.addTab(self.edit_tab, tr('Edit'))
         self.tabs.addTab(self.extras_tab, tr('Extras'))
+        self.tabs.setCurrentWidget(self.add_tab)
         self.extras_tab.library_changed.connect(lambda: self.git_controller.local_changed() if hasattr(self, "git_controller") else None)
         
         self.tabs.currentChanged.connect(self._on_tab_changed)
@@ -437,7 +439,7 @@ class ApiumLibraryManager(QMainWindow):
         previous = self.settings.active_root
         self.settings.active_root = self.library_selector.itemData(index)
         try:
-            self.settings_store.save(self.settings)
+            self.settings_store.save(self.settings, selection_only=True)
         except (OSError, ValueError) as error:
             self.settings.active_root = previous
             self._populate_libraries()
@@ -484,6 +486,12 @@ class ApiumLibraryManager(QMainWindow):
         self.tabs.blockSignals(False)
         previous.deleteLater()
 
+    def _set_library_usable(self, usable):
+        self._library_usable = usable
+        # Keep tab navigation available while library operations are disabled.
+        for index in range(self.tabs.count()):
+            self.tabs.widget(index).setEnabled(usable)
+
     def _refresh_library(self):
         library = self.settings.active_library
         usable = False
@@ -493,9 +501,7 @@ class ApiumLibraryManager(QMainWindow):
                 usable = True
             except (OSError, ValueError) as error:
                 self.statusBar().showMessage(str(error))
-        for index in range(self.tabs.count()):
-            self.tabs.setTabEnabled(index, usable)
-            self.tabs.widget(index).setEnabled(usable)
+        self._set_library_usable(usable)
         if not usable:
             if not library: self.statusBar().showMessage(tr('Open Settings to add a library folder.'))
             return
@@ -505,7 +511,8 @@ class ApiumLibraryManager(QMainWindow):
         self.statusBar().showMessage(tr('Active library: ') + str(library.root))
 
     def _on_tab_changed(self, idx):
-        if self.settings.active_library is None: return
+        if not self._library_usable:
+            return
         current_widget = self.tabs.widget(idx)
         if current_widget is self.edit_tab and hasattr(self,"git_controller") and self.git_controller.form_open():
             return
