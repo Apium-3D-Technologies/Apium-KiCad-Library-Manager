@@ -39,6 +39,9 @@ class SettingsLibraryTests(unittest.TestCase):
 
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
+        state = patch.dict(os.environ, {"APIUM_MANAGER_STATE_ROOT": str(Path(self.temp.name)/"state")})
+        state.start()
+        self.addCleanup(state.stop)
         self.a=make_library(self.temp.name,"Alpha")
         self.b=make_library(self.temp.name,"Beta")
         self.old=config._selected

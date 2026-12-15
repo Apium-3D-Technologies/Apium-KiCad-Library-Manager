@@ -523,6 +523,10 @@ from apium_lib import config
 from apium_lib.library_transactions import LibraryTransaction
 from apium_lib.git_service import GitService
 from apium_lib.sexpr import set_properties
+def report_error(kind, error, tb):
+ sys.__excepthook__(kind, error, tb)
+ print(getattr(error, "details", ""), file=sys.stderr)
+sys.excepthook = report_error
 library=config.LibraryPaths.from_dict(json.loads(Path(sys.argv[1]).read_text()))
 if sys.argv[2]=="before":
  original=os.replace
@@ -541,12 +545,18 @@ with LibraryTransaction(library,"fix: Exercise crash recovery") as operation:
  path.write_text(set_properties(path.read_text(),"R",{"Value":"22k"}))
 '''
         before = configured.symbols.read_bytes()
-        result = subprocess.run([sys.executable,"-c",script,str(data),"before"],capture_output=True,timeout=30)
+        # Windows can lose empty GIT_CONFIG_VALUE_* entries in the native
+        # environment when patch.dict restores os.environ between tests.
+        def simulate_crash(when):
+            return subprocess.run([sys.executable, "-c", script, str(data), when],
+                                  env=os.environ.copy(), capture_output=True, timeout=30)
+
+        result = simulate_crash("before")
         self.assertEqual(result.returncode,23,result.stderr.decode())
         release_stale_lock(configured)
         self.assertTrue(recover(configured))
         self.assertEqual(configured.symbols.read_bytes(),before)
-        result = subprocess.run([sys.executable,"-c",script,str(data),"after"],capture_output=True,timeout=30)
+        result = simulate_crash("after")
         self.assertEqual(result.returncode,24,result.stderr.decode())
         release_stale_lock(configured)
         self.assertTrue(recover(configured))

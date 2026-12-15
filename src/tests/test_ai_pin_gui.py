@@ -333,6 +333,7 @@ class AIGuiTests(unittest.TestCase):
 
     def test_automatic_pin_save_creates_a_separate_local_git_commit(self):
         from apium_lib.git_service import GitService
+        os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         # This fixture keeps app settings/state in its root; these are not library assets.
         (self.root / ".gitignore").write_text("/settings.json\n/state/\n", encoding="utf-8")
         git = config.GitSettings(enabled=True, author_name="Test", author_email="test@example.com", sync_mode="manual")
