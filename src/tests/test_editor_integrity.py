@@ -94,6 +94,13 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertEqual(self.b.read_bytes(), before)
         self.assertFalse(ops.save_part("missing", {}))
 
+    def test_unassigned_symbol_cannot_replace_unrelated_footprint(self):
+        self.symbols.write_text(self.symbols.read_text().replace('"Parts:A"', '""'))
+        before = self.a.read_bytes()
+        with self.assertRaises(ValueError):
+            pp.update_part_geometry_from_file("A", "", self.new_fp, "footprint", {"Footprint": "Parts:A"})
+        self.assertEqual(self.a.read_bytes(), before)
+
     def test_staged_deletion_does_not_fall_back_to_original_model(self):
         from apium_lib.library_transactions import LibraryTransaction, LibraryValidationError
         self.lib.models.mkdir()
@@ -111,10 +118,32 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertIsNone(ops.get_footprint_filename("Other:A"))
         self.assertIsNone(ops.get_footprint_filename("Parts:../A"))
 
+    def test_online_geometry_success_replaces_footprint(self):
+        def fake(lcsc, ref_dir):
+            folder = ref_dir/"temp_footprint.pretty"
+            folder.mkdir()
+            (folder/"incoming.kicad_mod").write_bytes(self.new_fp.read_bytes())
+            return True
+
+        with patch.object(pp, "import_component", side_effect=fake):
+            success, message = pp.update_part_geometry("A", "C2345", "C1234", "footprint", self.root/"dl")
+        self.assertTrue(success, message)
+        self.assertIn("B.Cu", self.a.read_text())
+
     def test_manual_duplicate_preserves_original_files(self):
         before = self.a.read_bytes()
         ops.import_manual_part(self.source, self.new_fp, None, "A", {"MPN": "A"})
         self.assertEqual(self.a.read_bytes(), before)
+
+    def test_symbol_geometry_preserves_custom_fields(self):
+        before = self.props()
+        ok, message = pp.update_part_geometry_from_file(
+            "A", "", self.source, "symbol", {"MPN": "A", "Value": "old", "Footprint": "Parts:A"})
+        self.assertTrue(ok, message)
+        self.assertIn('(symbol "A_1_1" (rectangle', self.symbols.read_text())
+        after = self.props()
+        keys = ("Odoo-ID", "FT Rotation Offset", "Search")
+        self.assertEqual([after.get(k) for k in keys], [before[k] for k in keys])
 
     def test_delete_stale_selection_keeps_replacement(self):
         old = "3af9d33c-1d3f-4efb-9ffb-f12f22fa57dd"

@@ -432,7 +432,19 @@ def check_footprint_pads(source_dir: Path) -> bool:
         return True
     return False
 
-def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads: bool = True) -> Optional[str]:
+def _keep_target_models(content, target):
+    """Replacing a footprint must not implicitly replace or invent 3D assets."""
+    from .sexpr import parse, replace_spans
+    old = target.read_text(encoding="utf-8") if target.is_file() else '(footprint "")'
+    models = [old[n.start:n.end] for n in parse(old).children if n.kind == "model"]
+    tree = parse(content)
+    edits = [(n.start, n.end, "") for n in tree.children if n.kind == "model"]
+    if models:
+        edits.append((tree.end-1, tree.end-1, "\n  " + "\n  ".join(models)))
+    return replace_spans(content, edits)
+
+
+def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads: bool = True, *, replace=False) -> Optional[str]:
     footprint_files = list(source_dir.glob("*.kicad_mod"))
     if not footprint_files:
         footprint_files = list(source_dir.glob("**/*.kicad_mod"))
@@ -510,14 +522,16 @@ def copy_footprint(source_dir: Path, target_dir: Path, new_name: str, patch_pads
 
     target_fp = target_pretty / f"{new_name}.kicad_mod"
 
-    if target_fp.exists():
+    if target_fp.exists() and not replace:
         logging.warning(f"  Warning: Footprint '{new_name}' already exists, skipping")
         return f"{config.get_library().footprint_name}:{new_name}"
 
+    if replace:
+        fp_content = _keep_target_models(fp_content, target_fp)
     target_fp.write_text(fp_content, encoding="utf-8")
     return f"{config.get_library().footprint_name}:{new_name}"
 
-def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) -> Optional[str]:
+def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str, *, replace=False) -> Optional[str]:
     """
     Copy a specific footprint file to the library, renaming it and updating the 3D model link.
     """
@@ -567,12 +581,10 @@ def copy_manual_footprint(source_file: Path, target_dir: Path, new_name: str) ->
 
     target_fp = target_pretty / f"{new_name}.kicad_mod"
 
-    if target_fp.exists():
-        logging.warning(f"  Warning: Footprint '{new_name}' already exists, skipping overwrite")
-        # return f"{config.get_library().footprint_name}:{new_name}"
-        # For manual import, maybe we SHOULD overwrite? Or just use existing.
-        # Let's assume overwrite or use existing is fine, return the ref.
-    
+    if replace:
+        fp_content = _keep_target_models(fp_content, target_fp)
+    elif target_fp.exists():
+        return None
     target_fp.write_text(fp_content, encoding="utf-8")
     return f"{config.get_library().footprint_name}:{new_name}"
 

@@ -16,7 +16,7 @@ from .library_ops import (
     merge_symbol_into_library, 
     copy_3d_model,
     check_footprint_pads,
-    update_symbol_properties, import_collision,
+    import_collision, check_editor_version, local_footprint_path,
 )
 
 from typing import Tuple, Optional
@@ -235,6 +235,52 @@ def process_part(
         return False, str(e)
 
 
+def _replace_symbol_geometry(target_id, source_file):
+    """Keep the original symbol identity, property values and property layouts."""
+    from .sexpr import parse, quoted, replace_spans
+    path = config.get_library().symbols
+    text = path.read_bytes().decode("utf-8")
+    target = next((s for s in parse(text).children if s.kind == "symbol" and s.value() == target_id), None)
+    source = source_file.read_text(encoding="utf-8")
+    donor = next((s for s in parse(source).children if s.kind == "symbol"), None)
+    if target is None or donor is None:
+        return False
+
+    def geometry(node):
+        return node.kind in {"symbol", "pin", "rectangle", "polyline", "circle", "arc",
+                             "bezier", "text", "text_box", "extends", "pin_names", "pin_numbers"}
+
+    blocks = []
+    for node in donor.children:
+        if not geometry(node):
+            continue
+        block = source[node.start:node.end]
+        if node.kind == "symbol" and node.value().startswith(donor.value() + "_"):
+            _, start, end = node.atoms[1]
+            name = target_id + node.value()[len(donor.value()):]
+            block = replace_spans(block, [(start-node.start, end-node.start, quoted(name))])
+        blocks.append(block)
+    edits = [(n.start, n.end, "") for n in target.children if geometry(n)]
+    if not blocks and edits:
+        return False
+    if blocks:
+        edits.append((target.end-1, target.end-1, "\n    " + "\n    ".join(blocks)))
+    path.write_bytes(replace_spans(text, edits).encode("utf-8"))
+    return True
+
+
+def _geometry_target(target_id):
+    """Resolve the current symbol's local footprint inside the locked transaction."""
+    from .search import library_records
+    library = config.get_library()
+    ref = next((r["properties"].get("Footprint", "") for r in library_records(library.symbols)
+                if r["name"] == target_id), "")
+    path = local_footprint_path(library, ref)
+    if path is None or not path.is_file():
+        raise ValueError(tr("Footprint file not found:\n{p0}", p0=ref))
+    return path.stem
+
+
 def _replace_local_model_reference(target_id: str, model_extension: str) -> None:
     """Point the target footprint at its locally copied 3D model, if present."""
     footprint_file = config.get_library().footprints.parent / f"{config.get_library().footprint_name}.pretty" / f"{target_id}.kicad_mod"
@@ -275,48 +321,30 @@ def update_part_geometry_from_file(
     source_file: Path,
     update_type: str,
     current_properties: dict = None,
+    expected_editor=None,
 ) -> Tuple[bool, str]:
     """Replace one target geometry from a local file."""
     source_file = Path(source_file)
     if not source_file.is_file():
         return False, tr('Local source file not found: {p0}', p0=source_file)
 
-    props = current_properties or {}
+    check_editor_version(expected_editor)
+    if update_type in ("model", "footprint"):
+        target_id = _geometry_target(target_id)
     try:
         if update_type == "symbol":
             if source_file.suffix.lower() != ".kicad_sym":
                 return False, tr('Select a .kicad_sym file for a symbol update.')
 
-            target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
-            from .library_ops import remove_symbol_from_library
-            remove_symbol_from_library(target_symbol_lib, target_id)
-
-            if not merge_symbol_into_library(
-                symbol_file=source_file,
-                target_lib=target_symbol_lib,
-                new_name=target_id,
-                footprint_ref=props.get("Footprint"),
-                value_override=props.get("Value", target_id),
-                manufacturer=props.get("Manufacturer", ""),
-                mpn=props.get("MPN", ""),
-                description=props.get("Description", ""),
-                package=props.get("Package", ""),
-                part_nr=props.get("MPN", ""),
-                reference=props.get("Reference", "U"),
-                lcsc=target_lcsc,
-                jlc_status=props.get("JLC-Avbl", ""),
-            ):
+            if not _replace_symbol_geometry(target_id, source_file):
                 return False, tr('Failed to merge local symbol into the library')
-
-            if props and not update_symbol_properties(target_symbol_lib, target_id, props):
-                return False, tr('Symbol copied, but failed to restore its properties')
             return True, tr('Symbol updated from local file {p0}', p0=source_file.name)
 
         if update_type == "footprint":
             if source_file.suffix.lower() != ".kicad_mod":
                 return False, tr('Select a .kicad_mod file for a footprint update.')
 
-            if not copy_manual_footprint(source_file, config.get_library().footprints.parent, target_id):
+            if not copy_manual_footprint(source_file, config.get_library().footprints.parent, target_id, replace=True):
                 return False, tr('Failed to copy local footprint into the library')
             return True, tr('Footprint updated from local file {p0}', p0=source_file.name)
 
@@ -352,7 +380,8 @@ def update_part_geometry(
     ref_lcsc: str,
     update_type: str,
     temp_dir: Path,
-    current_properties: dict = None
+    current_properties: dict = None,
+    expected_editor=None,
 ) -> Tuple[bool, str]:
     """
     Update a specific geometry (Symbol, Footprint, or Model) from a reference part.
@@ -364,6 +393,9 @@ def update_part_geometry(
     logging.info(f"Type: {update_type}")
     logging.info(f"{'=' * 60}")
     
+    check_editor_version(expected_editor)
+    if update_type in ("model", "footprint"):
+        target_id = _geometry_target(target_id)
     # temp_dir is passed ready to be used
     temp_dir.mkdir(parents=True, exist_ok=True)
     
@@ -387,41 +419,9 @@ def update_part_geometry(
             if not symbol_file.exists():
                  return False, tr('Reference symbol file not found')
             
-            target_symbol_lib = config.get_library().symbols.parent / f"{config.get_library().symbol_name}.kicad_sym"
-            
-            # Remove old symbol first (clean replacement) - optional but safer to ensure clean slate?
-            # Actually merge_symbol_into_library appends, it doesn't replace in-place well if it exists?
-            # library_ops.py: "Warning: Symbol ... already exists ... skipping"
-            # SO we MUST remove it first!
-            from .library_ops import remove_symbol_from_library
-            remove_symbol_from_library(target_symbol_lib, target_id)
-            
-            # Prepare properties
-            props = current_properties or {}
-            val = props.get("Value", target_id)
-            mpn = props.get("MPN", "")
-            mfr = props.get("Manufacturer", "")
-            desc = props.get("Description", "")
-            pkg = props.get("Package", "")
-            ref = props.get("Reference", "U") # Default U
-            
-            if merge_symbol_into_library(
-                symbol_file=symbol_file,
-                target_lib=target_symbol_lib,
-                new_name=target_id,         # Keep same ID
-                footprint_ref=props.get("Footprint"), # Keep same footprint ref if not changing FP
-                value_override=val,
-                manufacturer=mfr,
-                mpn=mpn,
-                description=desc,
-                package=pkg,
-                part_nr=mpn,
-                reference=ref,
-                lcsc=target_lcsc # CRITICAL: Ensure we write the TARGET LCSC
-            ):
-                 return True, tr('Symbol updated from {p0}', p0=ref_lcsc)
-            else:
-                 return False, tr('Failed to merge symbol')
+            if _replace_symbol_geometry(target_id, symbol_file):
+                return True, tr('Symbol updated from {p0}', p0=ref_lcsc)
+            return False, tr('Failed to merge symbol')
 
         elif update_type == "footprint":
             logging.info("  Updating Footprint...")
@@ -432,7 +432,7 @@ def update_part_geometry(
             if not fp_source.exists():
                 return False, tr('Reference footprint source not found')
             
-            fp_ref = copy_footprint(fp_source, config.get_library().footprints.parent, target_id, patch_pads=True)
+            fp_ref = copy_footprint(fp_source, config.get_library().footprints.parent, target_id, patch_pads=True, replace=True)
             
             if fp_ref:
                 return True, tr('Footprint updated from {p0}', p0=ref_lcsc)
