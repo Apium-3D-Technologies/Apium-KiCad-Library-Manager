@@ -365,23 +365,6 @@ class EditTab(QWidget):
         self.save_btn.setEnabled(False)
         layout.addWidget(self.save_btn)
 
-    def auto_load_part(self, query: str):
-        """Automatically search for and select a part."""
-        self.search_field.setText(query)
-        self.search_components()
-        
-        # Try to find exact match
-        for i in range(self.list_widget.count()):
-            item = self.list_widget.item(i)
-            sym = item.data(Qt.UserRole)
-            if sym.get("mpn") == query or sym.get("lcsc") == query or sym.get("name") == query:
-                self.list_widget.setCurrentItem(item)
-                return
-        
-        # If no exact match, select first if exists
-        if self.list_widget.count() > 0:
-            self.list_widget.setCurrentRow(0)
-
     def has_draft(self):
         return (self.list_widget.currentItem() is not None
                 and getattr(self, "_form_saved_values", None) is not None
@@ -435,6 +418,7 @@ class EditTab(QWidget):
         self.btn_ref_fp.clicked.connect(lambda: self._on_update_geometry("footprint"))
         self.btn_ref_3d.clicked.connect(lambda: self._on_update_geometry("model"))
         self.btn_jlc_rot.clicked.connect(self._on_set_jlc_rotation)
+        self.edit_footprint.textChanged.connect(self._footprint_changed)
 
     def _on_set_jlc_rotation(self):
         """Open dialog to set FT Rotation Offset value."""
@@ -451,14 +435,16 @@ class EditTab(QWidget):
         item = self.list_widget.currentItem()
         if not item: return
         
-        sym_data = item.data(Qt.UserRole)
+        name = item.data(Qt.UserRole)["name"]
+        if not self._confirm_draft():
+            return
+        if not self.list_widget.currentItem() and not self.load_exact_part(name):
+            return
+        sym_data = self.list_widget.currentItem().data(Qt.UserRole)
         target_name = sym_data["name"]
-        
-        # Determine target LCSC
-        target_lcsc = sym_data.get("lcsc", "")
-        if not target_lcsc:
-            target_lcsc = sym_data.get("properties", {}).get("LCSC", "")
-            
+        target_lcsc = sym_data["lcsc"]
+        if update_type != "symbol" and not self._confirm_shared():
+            return
         # Select either a remote reference part or a local geometry file.
         dialog = GeometryReferenceDialog(update_type, self)
         if dialog.exec_() != QDialog.Accepted:
@@ -472,23 +458,16 @@ class EditTab(QWidget):
             QMessageBox.warning(self, tr('Error'), tr('Target part has no LCSC number defined.'))
             return
 
-        # Prepare properties to preserve
-        props = sym_data.get("properties", {})
-        
-        # Pull from form to be most accurate
-        current_props = {
-            "LCSC": target_lcsc, # Enforce target LCSC
-            "MPN": self.edit_mpn.text().strip(),
-            "JLC-Avbl": self.edit_jlc.currentData(),
-            "Reference": self.edit_ref.text().strip(),
-            "Value": self.edit_value.text().strip(),
-            "Footprint": self.edit_footprint.text().strip(),
-            "Package": self.edit_package.text().strip(),
-            "Datasheet": self.edit_datasheet.text().strip(),
-            "Description": self.edit_desc.toPlainText().strip(),
-            "Manufacturer": self.edit_mfr.text().strip()
-        }
-
+        if self._form_base != self._editor_fingerprint():
+            self.status_label.setText(tr("Library changed; reload the part before saving."))
+            return
+        self._search_timer.stop()
+        self.list_widget.setEnabled(False)
+        self.search_field.setEnabled(False)
+        self.search_btn.setEnabled(False)
+        self.search_clear_btn.setEnabled(False)
+        self.search_unit_btn.setEnabled(False)
+        self.auto_search_switch.setEnabled(False)
         source_label = local_file if local_file else ref_lcsc
         self.status_label.setText(tr('Updating {p0} from {p1}...', p0=display_name(update_type), p1=source_label))
         self.editor_container.setEnabled(False)
@@ -498,31 +477,29 @@ class EditTab(QWidget):
             target_lcsc,
             ref_lcsc,
             update_type,
-            current_props,
-            local_file,
+            sym_data["properties"],
+            local_file, self._form_base,
         )
-        self.worker.finished.connect(lambda s, m: self._on_geometry_update_finished(s, m, item))
+        self.worker.finished.connect(lambda s, m: self._on_geometry_update_finished(s, m, target_name))
         self.worker.start()
 
-    def _on_geometry_update_finished(self, success, message, item):
+    def _on_geometry_update_finished(self, success, message, target_name):
+        # Resolve callers passing the selected item before a dialog or refresh
+        # can invalidate it. Workers already capture the name at launch.
+        if isinstance(target_name, QModelIndex):
+            target_name = target_name.data(Qt.UserRole)["name"]
         self.editor_container.setEnabled(True)
+        for widget in (self.list_widget, self.search_field, self.search_clear_btn,
+                       self.search_unit_btn, self.auto_search_switch):
+            widget.setEnabled(True)
+        self._on_input_change()
         if success:
             if hasattr(self.window(), "git_controller"):
                 self.window().git_controller.local_changed()
             self.status_label.setText(tr('Success: {p0}', p0=message))
             QMessageBox.information(self, tr('Success'), message)
             
-            # Refresh item
-            # We need to re-parse or minimally re-select
-            # Re-selecting might trigger reload from stale list data?
-            # It's better to reload the list or at least this item.
-            # search_components() is heavy but safe.
-            self.search_components() # Refresh to reload symbol from disk
-            
-            # Try to re-select 
-            # (search_components clears list, so item ref might be invalid or row changed)
-            self.auto_load_part(self.edit_mpn.text().strip()) # Try to find by MPN
-            
+            self.load_exact_part(target_name)
         else:
             self.status_label.setText(tr('Error: {p0}', p0=message))
             QMessageBox.critical(self, tr('Update Failed'), message)
@@ -615,6 +592,10 @@ class EditTab(QWidget):
     def _clear_form(self):
         self._selection_version += 1
         self._form_saved_values = None
+        self._form_footprint = ""
+        self._model_available = False
+        self._unit_origin = None
+        self.fetch_jlc_btn.setEnabled(False)
         self.edit_mpn.clear()
         self.edit_ref.clear() # Clear Reference
         self.edit_value.clear()
@@ -626,8 +607,7 @@ class EditTab(QWidget):
         self._jlc_rotation_value = 0
         self.btn_jlc_rot.setEnabled(False)
         
-        if hasattr(self, "current_search_value"):
-            self.current_search_value = None
+        self.current_search_value = None
         
         self.add_unit_btn.setEnabled(False)
         self.fetch_mfr_btn.setEnabled(False)
@@ -660,10 +640,19 @@ class EditTab(QWidget):
         sym = current.data(Qt.UserRole)
         props = sym.get("properties", {})
         self._form_footprint = props.get("Footprint", "")
+        self.current_search_value = props.get("Search")
         try:
             self._form_base = self._editor_fingerprint()
-        except (ValueError, OSError):
-            pass
+            snapshot = self.list_widget.model().snapshot
+            if (snapshot.path != config.get_library().symbols.resolve()
+                    or self._form_base[1] != snapshot.digest):
+                self._form_base = None
+                self.search_btn.setEnabled(True)
+                self.status_label.setText(tr("Library changed; reload the part before saving."))
+                return
+        except (ValueError, OSError) as error:
+            self.status_label.setText(str(error))
+            return
         
         self.edit_mpn.setText(sym.get("mpn", "")) 
         
@@ -680,7 +669,7 @@ class EditTab(QWidget):
         self.edit_footprint.setText(props.get("Footprint", ""))
         self.edit_package.setText(props.get("Package", ""))
         self.edit_datasheet.setText(props.get("Datasheet", ""))
-        self.edit_desc.setText(props.get("Description", ""))
+        self.edit_desc.setPlainText(props.get("Description", ""))
         self.edit_mfr.setText(props.get("Manufacturer", ""))
 
         # Load FT Rotation Offset
@@ -691,39 +680,19 @@ class EditTab(QWidget):
             self._jlc_rotation_value = 0
         self.btn_jlc_rot.setEnabled(True)
 
-        footprint = props.get("Footprint", "")
-        if footprint:
-            transform = get_3d_model_transform(footprint)
-            
-            # Detect Native Unit and Set Mode
-            native_unit = transform.get("native_unit", "mm")
-            # Set mode WITHOUT converting initial values (we load them RAW from transform which defaults to MM unless we change it)
-            # Actually get_3d_model_transform returns MM always now.
-            # So if native is inch, we should SET mode to inch, which will CONVERT MM -> INCH for display.
-            # BUT we must set the MM values into spins FIRST, then call set_mode to convert?
-            # OR we set mode first (which updates labels), then set values (and convert ourselves if needed)?
-            # Best way: Set values in MM (since transform returns MM), then use set_units("inch") to convert them if file is native inch.
-            # But set_units("inch") converts CURRENT spin values. So:
-            
-            # 1. Ensure we are in MM mode so setValue handles them as MM? No, spinboxes are dumb.
-            #    We should set mode to "mm" (reset state), convert, populate, then switch if needed.
-            
-            self._set_unit_mode("mm", convert_values=False) # Reset to known state (MM suffixes)
-            
-            self.off_spins[0].setValue(transform.get("x", 0))
-            self.off_spins[1].setValue(transform.get("y", 0))
-            self.off_spins[2].setValue(transform.get("z", 0))
-        
-            self.rot_spins[0].setValue(transform.get("rot_x", 0))
-            
-            self.rot_spins[0].setValue(transform.get("rot_x", 0))
-            self.rot_spins[1].setValue(transform.get("rot_y", 0))
-            self.rot_spins[2].setValue(transform.get("rot_z", 0))
-            
-            self.rot_spins[0].setValue(transform.get("rot_x", 0))
-            self.rot_spins[1].setValue(transform.get("rot_y", 0))
-            self.rot_spins[2].setValue(transform.get("rot_z", 0))
-            
+        self._set_unit_mode("mm", convert_values=False)
+        try:
+            transform = get_3d_model_transform(self._form_footprint)
+        except (OSError, ValueError, StopIteration) as error:
+            self.status_label.setText(str(error))
+            return
+        self._model_available = transform["available"]
+        for spin, axis in zip(self.off_spins + self.rot_spins, ("x", "y", "z", "rot_x", "rot_y", "rot_z")):
+            spin.setValue(transform[axis])
+        self._unit_origin = None
+        self._original_transform = self._transform()
+        self._footprint_changed()
+
         self.save_btn.setEnabled(True)
         self.add_unit_btn.setEnabled(True)
         self.fetch_mfr_btn.setEnabled(True)
@@ -732,28 +701,50 @@ class EditTab(QWidget):
         self.fetch_pkg_btn.setEnabled(True)
         self.fetch_ds_btn.setEnabled(True)
         self.remap_btn.setEnabled(True)
-        self.btn_use_mm.setEnabled(self.unit_mode == "inch")
-        self.btn_use_inch.setEnabled(self.unit_mode == "mm")
-        
-        self.edit_jlc.setEnabled(True) # Enable JLC
-        for s in self.off_spins: s.setEnabled(True)
-        for s in self.rot_spins: s.setEnabled(True)
-        
+        self.edit_jlc.setEnabled(True)
         self.btn_ref_sym.setEnabled(True)
         self.btn_ref_fp.setEnabled(True)
         self.btn_ref_3d.setEnabled(True)
         self._form_saved_values = self.form_values()
+        self._original_properties = self._property_values()
+
+    def _footprint_changed(self):
+        enabled = self._model_available and self.edit_footprint.text().strip() == self._form_footprint
+        for spin in self.off_spins + self.rot_spins:
+            spin.setEnabled(enabled)
+        self.btn_use_mm.setEnabled(enabled and self.unit_mode == "inch")
+        self.btn_use_inch.setEnabled(enabled and self.unit_mode == "mm")
+
+    def _confirm_shared(self):
+        model = self.list_widget.model()
+        users = [r["name"] for r in model.snapshot.rows
+                 if r["properties"].get("Footprint") == self._form_footprint]
+        return len(users) < 2 or QMessageBox.question(
+            self, tr("Footprint"), tr("This footprint is shared by {parts}. Change it for all of them?",
+                                      parts=", ".join(users)), QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No) == QMessageBox.Yes
+
+    def _transform(self):
+        scale = 25.4 if self.unit_mode == "inch" else 1.0
+        values = {}
+        for i, key in enumerate(("x", "y", "z")):
+            value = self.off_spins[i].value()
+            if self._unit_origin and value == self._unit_origin[key][0]:
+                values[key] = self._unit_origin[key][1]
+            else:
+                values[key] = value * scale
+        for key, spin in zip(("rot_x", "rot_y", "rot_z"), self.rot_spins):
+            values[key] = spin.value()
+        return values
 
     def _editor_fingerprint(self, library=None, footprint_name=None):
         """Guard editor inputs without reading unrelated assets or models."""
         from ...library_transactions import file_hash
         library = library or config.get_library()
         name = self._form_footprint if footprint_name is None else footprint_name
-        path = library.footprints/(name.split(":",1)[-1]+".kicad_mod") if name else None
-        footprint = path if path and path.is_file() else None
-        return (str(library.root), file_hash(library.symbols),
-                str(footprint) if footprint else None,
-                file_hash(footprint) if footprint else None)
+        path = local_footprint_path(library, name)
+        return (str(library.root), file_hash(library.symbols), str(path) if path else None,
+                file_hash(path) if path and path.is_file() else None)
 
     def _fetch_part_data(self, target_field):
         item = self.list_widget.currentItem()
@@ -839,35 +830,20 @@ class EditTab(QWidget):
     def _fetch_jlc_status(self):
         self._fetch_part_data("basic")
 
-    def _convert_units(self, factor: float):
-        """Convert offset values by a given factor."""
-        for spin in self.off_spins:
-            old_val = spin.value()
-            new_val = old_val * factor
-            spin.setValue(new_val)
-            
     def _set_unit_mode(self, mode, convert_values=True):
         if mode == self.unit_mode and convert_values:
             return
-            
+        # A display-only unit change must not round or dirty the saved offsets.
+        original = self._transform() if convert_values else None
         self.unit_mode = mode
-        
-        # Update Buttons
-        self.btn_use_mm.setEnabled(mode == "inch")
-        self.btn_use_inch.setEnabled(mode == "mm")
-        
-        # Update Suffixes and Convert Values
-        suffix = " mm" if mode == "mm" else " in"
-        factor = 1/25.4 if mode == "inch" else 25.4 # Conversion Factor
-        
-        for s in self.off_spins:
-            s.blockSignals(True) # Prevent triggering change events during internal update
-            if convert_values:
-                # If going to Inch: MM * (1/25.4). If going to MM: Inch * 25.4
-                new_val = s.value() * factor
-                s.setValue(new_val)
-            s.setSuffix(suffix)
-            s.blockSignals(False)
+        self._unit_origin = {}
+        for axis, spin in zip(("x", "y", "z"), self.off_spins):
+            with QSignalBlocker(spin):
+                if original:
+                    spin.setValue(original[axis] / (25.4 if mode == "inch" else 1))
+                    self._unit_origin[axis] = (spin.value(), original[axis])
+                spin.setSuffix(" in" if mode == "inch" else " mm")
+        self._footprint_changed()
 
     def form_values(self):
         from PyQt5.QtWidgets import QLineEdit, QComboBox
@@ -878,44 +854,47 @@ class EditTab(QWidget):
             widget = getattr(self, name)
             values.append(widget.text() if isinstance(widget, QLineEdit) else
                           widget.currentData() if isinstance(widget, QComboBox) else widget.toPlainText())
-        values.extend(spin.value() for spin in (*self.off_spins, *self.rot_spins))
-        values.extend((self.unit_mode, getattr(self, "current_search_value", ""), self._jlc_rotation_value))
+        values.extend(self._transform().values())
+        values.extend((self.current_search_value, self._jlc_rotation_value))
         return tuple(values)
+
+    def _property_values(self):
+        return {
+            "MPN": self.edit_mpn.text().strip(),
+            "JLC-Avbl": self.edit_jlc.currentData(),
+            "Reference": self.edit_ref.text().strip(),
+            "Value": self.edit_value.text().strip(),
+            "Footprint": self.edit_footprint.text().strip(),
+            "Package": self.edit_package.text().strip(),
+            "Datasheet": self.edit_datasheet.text().strip(),
+            "Manufacturer": self.edit_mfr.text().strip(),
+            "Description": self.edit_desc.toPlainText().strip(),
+            "FT Rotation Offset": f"{self._jlc_rotation_value:g}",
+        }
 
     def _save_changes(self):
         item = self.list_widget.currentItem()
-        if not item:
+        if not item or not self._form_base or self._form_saved_values is None:
             return
-        
+
         sym_data = item.data(Qt.UserRole)
         sym_name = sym_data["name"]
-        
-        new_props = {
-            "LCSC": sym_data.get("lcsc", "") or sym_data.get("properties", {}).get("LCSC", ""),
-            "MPN": self.edit_mpn.text().strip(),
-            "Part-Nr.": self.edit_mpn.text().strip(), # Mirrored from MPN
-            "JLC-Avbl": self.edit_jlc.currentData(), # New Property
-            "Reference": self.edit_ref.text().strip(), # Save Reference
-            "Value": self.edit_value.text().strip(),
-            "Footprint": self.edit_footprint.text().strip(),
-            "Package": self.edit_package.text().strip(), # NEW
-            "Datasheet": self.edit_datasheet.text().strip(),
-            "Manufacturer": self.edit_mfr.text().strip(),
-            "Description": self.edit_desc.toPlainText().strip(), # Changed to toPlainText
-            "FT Rotation Offset": str(int(self._jlc_rotation_value))
-        }
-        
-        # Include Search Property
-        if hasattr(self, "current_search_value") and self.current_search_value:
-             new_props["Search"] = self.current_search_value
-        
-        scale = 25.4 if self.unit_mode == "inch" else 1.0
-        transform = {"x": self.off_spins[0].value() * scale,
-                     "y": self.off_spins[1].value() * scale,
-                     "z": self.off_spins[2].value() * scale,
-                     "rot_x": self.rot_spins[0].value(),
-                     "rot_y": self.rot_spins[1].value(),
-                     "rot_z": self.rot_spins[2].value()}
+        # Never write fallback display values or silently normalize unrelated properties.
+        fields = self._property_values()
+        new_props = {k: v for k, v in fields.items() if v != self._original_properties[k]}
+        if "MPN" in new_props:
+            new_props["Part-Nr."] = new_props["MPN"]
+        if self.current_search_value != sym_data["properties"].get("Search"):
+            new_props["Search"] = self.current_search_value or ""
+
+        transform = None
+        if self._model_available and self._form_footprint == fields["Footprint"]:
+            transform = {key: value for key, value in self._transform().items()
+                         if value != self._original_transform[key]} or None
+            if transform:
+                if not self._confirm_shared():
+                    return
+                new_props["Footprint"] = self._form_footprint
         try:
             if getattr(self, "_form_base", None) != self._editor_fingerprint():
                 raise RuntimeError(tr("Library changed; reload the part before saving."))
@@ -968,7 +947,7 @@ class EditTab(QWidget):
         if not item: return
 
         # Get current value (either from loaded prop or fallback generation)
-        if hasattr(self, "current_search_value") and self.current_search_value:
+        if self.current_search_value is not None:
              initial = self.current_search_value
         else:
              # Fallback: Generate from current Value field in form

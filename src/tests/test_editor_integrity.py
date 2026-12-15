@@ -88,6 +88,23 @@ class EditorIntegrityTests(unittest.TestCase):
         self.w.deleteLater()
         self.app.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_edit_without_model(self):
+        self.footprint("A")
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e.edit_value.setText("new")
+        e._save_changes()
+        self.assertEqual(self.props()["Value"], "new")
+
+    def test_reassign_footprint_leaves_target_untouched(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e.edit_footprint.setText("Parts:B")
+        before = self.b.read_bytes()
+        e._save_changes()
+        self.assertEqual(self.props()["Footprint"], "Parts:B")
+        self.assertEqual(self.b.read_bytes(), before)
+
     def test_reassign_never_applies_the_original_transform(self):
         before = self.b.read_bytes()
         self.assertTrue(ops.save_part("A", {"Footprint": "Parts:B"}, {"x": 2}))
@@ -148,9 +165,65 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertEqual(e.edit_value.text(), "B")
         self.assertEqual(self.props()["Value"], "draft")
 
+    def test_multiline_edit_preserves_other_axes_and_second_model(self):
+        original = ('(footprint "A" (model "first.step" (offset\n (xyz 1.23456789 2 3)\n ))'
+                    ' (model "second.step" (offset (xyz 4 5 6))))')
+        self.a.write_bytes(original.encode())
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e._set_unit_mode("inch")
+        e._set_unit_mode("mm")
+        self.assertFalse(e.has_draft())
+        e.off_spins[1].setValue(8)
+        e._save_changes()
+        self.assertEqual(self.a.read_bytes(), original.replace(" 2 3", " 8.0 3").encode())
+
     def test_external_library_name_never_resolves_to_local_file(self):
         self.assertIsNone(ops.get_footprint_filename("Other:A"))
         self.assertIsNone(ops.get_footprint_filename("Parts:../A"))
+
+    def test_shared_footprint_change_requires_confirmation(self):
+        self.symbols.write_text(self.symbols.read_text().replace("Parts:B", "Parts:A"))
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        before = self.a.read_bytes()
+        e.off_spins[0].setValue(7)
+        e._save_changes()
+        self.assertEqual(self.a.read_bytes(), before)
+        self.assertTrue(e.has_draft())
+
+    def test_external_change_between_search_and_selection(self):
+        e = self.editor()
+        self.symbols.write_text(self.symbols.read_text().replace('"old"', '"external"'))
+        e.list_widget.setCurrentRow(0)
+        e.edit_desc.setPlainText("a change")
+        e._save_changes()
+        self.assertEqual(self.props()["Value"], "external")
+        e.search_btn.click()
+        e.list_widget.setCurrentRow(0)
+        self.assertEqual(e.edit_value.text(), "external")
+
+    def test_search_terms_survive_description_change(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e.edit_desc.setPlainText("a change")
+        e._save_changes()
+        self.assertEqual(self.props()["Description"], "a change")
+        self.assertIn("custom_tag", self.props()["Search"])
+
+    def test_fractional_rotation_survives_save(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        with patch("apium_lib.gui.tabs.edit_tab.QInputDialog.getDouble", return_value=(22.5, True)):
+            e._on_set_jlc_rotation()
+        e._save_changes()
+        self.assertEqual(float(self.props()["FT Rotation Offset"]), 22.5)
+
+    def test_geometry_refresh_selects_the_updated_part(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(1)
+        e._on_geometry_update_finished(True, "updated", "B")
+        self.assertEqual(e.edit_mpn.text(), "B")
 
     def test_online_geometry_success_replaces_footprint(self):
         def fake(lcsc, ref_dir):
@@ -178,6 +251,17 @@ class EditorIntegrityTests(unittest.TestCase):
         after = self.props()
         keys = ("Odoo-ID", "FT Rotation Offset", "Search")
         self.assertEqual([after.get(k) for k in keys], [before[k] for k in keys])
+
+    def test_metadata_save_preserves_multiline_model(self):
+        self.a.write_text('(footprint "A" (model "external.step"\n (offset\n  (xyz 2 0 0)\n )\n '
+                          '(rotate\n  (xyz 0 0 10)\n )\n))')
+        before = self.a.read_bytes()
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e.edit_desc.setPlainText("a change")
+        e._save_changes()
+        self.assertEqual(self.props()["Description"], "a change")
+        self.assertEqual(self.a.read_bytes(), before)
 
     def test_delete_stale_selection_keeps_replacement(self):
         old = "3af9d33c-1d3f-4efb-9ffb-f12f22fa57dd"
