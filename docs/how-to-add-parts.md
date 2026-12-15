@@ -41,6 +41,8 @@ After **Add & Edit**, **Pin Mode Matching** opens if the symbol contains unspeci
 3. Enter the required **MPN** and review the manufacturer, description and reference.
 4. Click **OK** to import into the selected library.
 
+Imports require an unused part ID and footprint name. Different MPNs can produce the same ID when punctuation is converted to underscores. To change geometry on an existing part, use [Edit](how-to-edit-parts.md#replace-geometry).
+
 ## Import limitations
 
 Unsupported or malformed geometry produces an error rather than silently dropping electrical pads or pins. SVG arcs and Bezier paths are flattened to polylines; this is an approximation of curved drawing geometry. A missing optional STEP model is reported as a warning and does not prevent importing symbol and footprint data. The importer currently targets EasyEDA Standard data, not EasyEDA Pro.

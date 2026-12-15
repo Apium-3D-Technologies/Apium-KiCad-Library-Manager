@@ -4,11 +4,13 @@
 
 1. Select the target library in the toolbar and open **Edit**.
 2. Enter a search term and select a component from the results. **Auto Search** updates the results while typing; use **Search** to refresh manually.
-3. Change the component properties, such as MPN, value, reference, footprint, package, datasheet, manufacturer, description or Odoo ID.
+3. Change the component properties, such as MPN, value, reference, footprint, package, datasheet, manufacturer or description.
 4. Use the adjacent **Fetch** buttons to retrieve available metadata for the component's LCSC number.
 5. Click **Save Changes** to write the properties and model transform.
 
-If the library changed while you were editing, reload the part before saving.
+When changing the selection or search, choose **Save**, **Discard** or **Cancel** for pending edits. If the library changed externally, refresh the search and reselect the part before editing. A late **Fetch** response leaves a newly selected part and manually edited fields alone.
+
+In the Edit and Remove lists, click the LCSC number or press **Ctrl+C** to copy it. Click **Open JLC Parts** or press **Enter** to open the supplier search. Both actions are also available from the context menu. Duplicate markers include matches outside the current filter.
 
 ## Search by identifiers and electrical values
 
@@ -44,11 +46,15 @@ command without property changes does not modify files or create another commit.
 
 Use **Symbol**, **Footprint** or **3D Model** to replace the corresponding geometry. Search for another LCSC part, or use **Browse...** to select a local file, then confirm with **OK**.
 
+Replacing a symbol keeps its properties, including custom fields. Replacing a footprint preserves its existing model links and transforms. Review the affected parts before confirming a change to a shared footprint.
+
 Local replacements accept `.kicad_sym` symbols, `.kicad_mod` footprints and `.step`, `.stp` or `.wrl` models. Online replacements use the same EasyEDA Standard importer as adding parts; see [import limitations](how-to-add-parts.md#import-limitations).
 
 ## Adjust the model and assembly rotation
 
 In **3D Model Transform**, adjust the X/Y/Z offsets and rotations. **Use mm** and **Use Inch** switch the offset units and convert the displayed values. Use **JLC Rotation** to edit the assembly rotation offset, then click **Save Changes**.
+
+The transform controls edit the first model of a local footprint. After changing the footprint reference, save the new link to load its model. You can save component properties even when the footprint has no model.
 
 ## Edit pins and pads
 
