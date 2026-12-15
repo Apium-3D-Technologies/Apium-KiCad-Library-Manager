@@ -114,6 +114,40 @@ class EditorIntegrityTests(unittest.TestCase):
                 staged.unlink()
         self.assertEqual(target.read_bytes(), b"test")
 
+    def test_draft_survives_selection_cancel(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e.edit_value.setText("draft")
+        self.assertTrue(self.w.git_controller.form_open())
+        e.list_widget.setCurrentRow(1)
+        e.list_widget.setCurrentRow(0)
+        self.assertEqual(e.edit_value.text(), "draft")
+
+    def test_cancel_click_and_search_preserves_draft_and_highlight(self):
+        e = self.editor()
+        self.w.show()
+        self.app.processEvents()
+        view = e.list_widget
+        view.setCurrentRow(0)
+        e.edit_value.setText("draft")
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(view.item(1)).center())
+        self.assertEqual([i.row() for i in view.selectedIndexes()], [0])
+        self.assertEqual(view.currentItem().row(), 0)
+        e.search_field.setText("B")
+        e.search_components()
+        self.assertEqual(e.search_field.text(), "")
+        self.assertEqual(e.edit_value.text(), "draft")
+        self.assertEqual(view.count(), 2)
+
+    def test_save_while_changing_selection_updates_only_old_part(self):
+        e = self.editor()
+        e.list_widget.setCurrentRow(0)
+        e.edit_value.setText("draft")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Save):
+            e.list_widget.setCurrentRow(1)
+        self.assertEqual(e.edit_value.text(), "B")
+        self.assertEqual(self.props()["Value"], "draft")
+
     def test_external_library_name_never_resolves_to_local_file(self):
         self.assertIsNone(ops.get_footprint_filename("Other:A"))
         self.assertIsNone(ops.get_footprint_filename("Parts:../A"))
@@ -182,6 +216,31 @@ class EditorIntegrityTests(unittest.TestCase):
         self.assertTrue(observed[0][1])
         self.assertNotEqual(observed[0][0], threading.get_ident())
         self.assertEqual(e.edit_mpn.text(), "B")
+
+    def test_result_links_and_copy_work_without_row_widgets(self):
+        from PyQt5.QtGui import QContextMenuEvent
+        from PyQt5.QtWidgets import QMenu
+        self.symbols.write_text(self.symbols.read_text().replace('(symbol "A"',
+                                '(symbol "A" (property "LCSC" "C123")'))
+        view = self.editor().list_widget
+        self.w.show()
+        self.app.processEvents()
+        view.setCurrentRow(0)
+        index = view.currentIndex()
+        actions = {action: rect.center() for rect, _, _, action in view.itemDelegate().layout(
+            index, view.visualRect(index), view.fontMetrics()) if action}
+        with patch("apium_lib.gui.result_widget.webbrowser.open") as opened:
+            QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=actions["open"])
+            QTest.keyClick(view, Qt.Key_Return)
+            self.assertEqual(opened.call_count, 2)
+            self.assertTrue(opened.call_args.args[0].endswith("=C123"))
+        with patch.object(QApplication, "clipboard") as clipboard, patch("apium_lib.gui.result_widget.CopiedTooltip"):
+            QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=actions["copy"])
+            QTest.keyClick(view, Qt.Key_C, Qt.ControlModifier)
+            with patch.object(QMenu, "exec_", lambda menu, pos: menu.actions()[0]):
+                view.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, actions["copy"]))
+            self.assertEqual(clipboard.return_value.setText.call_count, 3)
+            clipboard.return_value.setText.assert_called_with("C123")
 
     def test_metadata_fetches_share_one_response_and_keep_manual_edits(self):
         self.symbols.write_text(self.symbols.read_text().replace('(symbol "A"',

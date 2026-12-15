@@ -4,16 +4,14 @@ from apium_lib.localization import display_name, display_property_value, tr
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-    QLineEdit, QPushButton, QListWidget, QListWidgetItem,
+    QLineEdit, QPushButton,
     QCheckBox, QScrollArea, QDialog, QSizePolicy
 )
 
 from ... import config
-from ...library_ops import (
-    parse_symbols_from_library, 
-    remove_symbol_from_library, 
-    delete_footprint_and_model, remove_part
-)
+from ...library_ops import remove_part
+from ...search import library_index
+from ..result_widget import ComponentView
 from ..dialogs import ConfirmRemoveDialog
 
 class RemoveTab(QWidget):
@@ -58,7 +56,7 @@ class RemoveTab(QWidget):
         layout.addWidget(self.status_label)
 
         # Results List
-        self.list_widget = QListWidget()
+        self.list_widget = ComponentView(show_name=True)
         layout.addWidget(self.list_widget, stretch=1)
 
         # Details Display
@@ -134,48 +132,23 @@ class RemoveTab(QWidget):
         # Ensure button stays enabled if text exists
         self.search_btn.setEnabled(bool(query))
         
-        self.list_widget.clear()
+        self.list_widget.setCurrentItem(None)
         self.details_label.setText("")
         self.remove_btn.setEnabled(False)
         self.status_label.setText("")
         
-        symbols = parse_symbols_from_library(config.get_library().symbols)
-        # Filter derived symbols
-        main_symbols = [sym for sym in symbols if not sym["name"].endswith("_0_1")]
-        
-        from ..search_helpers import filter_symbols, get_duplicate_status
-        from ..result_widget import SearchResultWidget
-
-        # 1. Filter
-        results = filter_symbols(main_symbols, query)
-        
-        # 2. Calculate Duplicates
-        dup_map = get_duplicate_status(results)
-
-        if not results:
-            self.status_label.setText(tr('No matching components found.'))
+        try:
+            snapshot = library_index(config.get_library().symbols)
+        except (OSError, ValueError) as error:
+            self.status_label.setText(str(error))
             return
+        self.list_widget.model().replace(snapshot, query)
+        self.show_result_count()
 
-        for sym in results:
-            lcsc_disp = sym.get("lcsc", "")
-            if not lcsc_disp:
-                lcsc_disp = sym.get("properties", {}).get("LCSC", "No LCSC")
-            
-            # Use name as MPN equivalent here
-            mpn = sym['name']
-            
-            is_duplicate = dup_map.get(sym["name"], False)
-            jlc_status = sym.get("properties", {}).get("JLC-Avbl", "Unknown")
-            
-            item = QListWidgetItem()
-            widget = SearchResultWidget(mpn, lcsc_disp, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
-            item.setSizeHint(widget.sizeHint())
-            
-            self.list_widget.addItem(item)
-            self.list_widget.setItemWidget(item, widget)
-            item.setData(Qt.UserRole, sym)
-            
-        self.status_label.setText(tr('{p0} component(s) found.', p0=len(results)))
+    def show_result_count(self):
+        count = self.list_widget.count()
+        self.status_label.setText(tr('{p0} component(s) found.', p0=count) if count
+                                  else tr('No matching components found.'))
 
     def _on_select_component(self, current, previous):
         self.details_label.setText("")
@@ -208,7 +181,10 @@ class RemoveTab(QWidget):
             library = config.get_library()
             def operation():
                 with config.library_scope(library):
-                    return remove_part(sym)
+                    removed = remove_part(sym)
+                    if removed:
+                        library_index(library.symbols)
+                    return removed
             from ..git_dialogs import OperationDialog
             self._library_operation_active = True
             try:
@@ -226,25 +202,7 @@ class RemoveTab(QWidget):
             if ok:
                 if hasattr(self.window(), "git_controller"):
                     self.window().git_controller.local_changed()
-                error_msg = None
-                try:
-                    content = config.get_library().symbols.read_text(encoding="utf-8")
-                    if not content.strip().startswith("(kicad_symbol_lib") or len(content.strip()) < 30:
-                        error_msg = tr('Symbol library file is invalid!')
-                except Exception as e:
-                    error_msg = tr('Error reading symbol file: {p0}', p0=e)
-                    
-                if error_msg:
-                    self.status_label.setText(error_msg)
-                else:
-                    self.status_label.setText(tr("✓ Component '{p0}' removed.", p0=sym['name']))
-                
-                # Update List
-                self.list_widget.takeItem(self.list_widget.currentRow())
-                self.list_widget.clearSelection()
-                if self.list_widget.count() > 0:
-                    self.list_widget.setCurrentRow(0)
-                else:
-                    self.list_widget.setCurrentItem(None)
+                self.search_components()
+                self.status_label.setText(tr("✓ Component '{p0}' removed.", p0=sym['name']))
             else:
                 self.status_label.setText(tr('Error: Could not remove symbol.'))

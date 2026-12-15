@@ -1,14 +1,10 @@
 from apium_lib.localization import display_name, tr
 
 
-from pathlib import Path
-from typing import Optional
-# from collections import Counter # Now handled in helpers
-
-from PyQt5.QtCore import Qt, QTimer, QSignalBlocker
+from PyQt5.QtCore import QModelIndex, Qt, QTimer, QSignalBlocker
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-    QLineEdit, QPushButton, QListWidget, QListWidgetItem,
+    QLineEdit, QPushButton,
     QScrollArea, QMessageBox, QFormLayout, QGroupBox,
     QDoubleSpinBox, QTextEdit, QComboBox, QCheckBox, QSizePolicy,
     QDialog, QInputDialog, QGridLayout
@@ -16,10 +12,7 @@ from PyQt5.QtWidgets import (
 
 from ... import config
 from ...library_ops import (
-    parse_symbols_from_library, 
-    update_symbol_properties, save_part,
-    get_3d_model_transform,
-    update_3d_model_transform,
+    save_part, get_3d_model_transform, local_footprint_path,
     update_symbol_and_footprint_pins,
 )
 from ...lcsc_api import fetch_part_info, fetch_jlcpcb_status
@@ -28,8 +21,9 @@ from ..pin_mode_dialog import PinModeMatchingDialog
 from ...pin_modes import symbol_snapshot
 from ..dialogs import GeometryReferenceDialog
 from ..workers import UpdateGeometryWorker
+from ...search import library_index
+from ..result_widget import ComponentView
 from ..ai_tasks import BackgroundTask
-from ...utils import extract_lcsc_number
 
 class ClickableLabel(QLabel):
     from PyQt5.QtCore import pyqtSignal
@@ -88,7 +82,9 @@ class EditTab(QWidget):
         content_layout = QHBoxLayout()
         
         # Component List
-        self.list_widget = QListWidget()
+        self.list_widget = ComponentView()
+        self.list_widget.before_change = self._confirm_draft
+        self.list_widget.has_draft = self.has_draft
         self._fetch_jobs = {}
         self._selection_version = 0
         self._metadata_cache = None
@@ -386,29 +382,33 @@ class EditTab(QWidget):
         if self.list_widget.count() > 0:
             self.list_widget.setCurrentRow(0)
 
+    def has_draft(self):
+        return (self.list_widget.currentItem() is not None
+                and getattr(self, "_form_saved_values", None) is not None
+                and self._form_saved_values != self.form_values())
+
+    def _confirm_draft(self):
+        return not self.has_draft() or self.window()._confirm_draft()
+
     def load_exact_part(self, symbol_name):
-        """Load the imported symbol by identity without a fuzzy first-result fallback."""
-        from ..result_widget import SearchResultWidget
-        records = parse_symbols_from_library(config.get_library().symbols)
-        symbol = next((r for r in records if r['name'] == symbol_name), None)
-        self.list_widget.clear()
-        self._clear_form()
-        if hasattr(self, '_search_timer'):
-            self._search_timer.stop()
-        blocker = QSignalBlocker(self.search_field)
-        self.search_field.setText(symbol_name)
-        del blocker
-        if symbol is None:
+        """Use the symbol identity, never a fuzzy MPN match."""
+        if not self._confirm_draft():
+            return False
+        self._search_timer.stop()
+        with QSignalBlocker(self.search_field):
+            self.search_field.setText(symbol_name)
+        self.search_btn.setEnabled(True)
+        try:
+            snapshot = library_index(config.get_library().symbols)
+        except (OSError, ValueError) as error:
+            self.status_label.setText(str(error))
+            return False
+        self.list_widget.setCurrentItem(None)
+        self.list_widget.model().replace(snapshot, symbol_name, symbol_name)
+        if not self.list_widget.count():
             self.status_label.setText(tr('Imported symbol could not be found in its library.'))
             return False
-        item = QListWidgetItem()
-        widget = SearchResultWidget(symbol.get('mpn') or symbol_name, symbol.get('lcsc', ''), item, self.list_widget,
-                                    jlc_status=symbol['properties'].get('JLC-Avbl', 'Unknown'))
-        item.setSizeHint(widget.sizeHint())
-        item.setData(Qt.UserRole, symbol)
-        self.list_widget.addItem(item)
-        self.list_widget.setItemWidget(item, widget)
-        self.list_widget.setCurrentItem(item)
+        self.list_widget.setCurrentRow(0)
         return True
 
     def _setup_connections(self):
@@ -587,56 +587,34 @@ class EditTab(QWidget):
         # Enable button if there is text
         self.search_btn.setEnabled(bool(query))
         
-        self.list_widget.clear()
-        self._clear_form()
-        self.save_btn.setEnabled(False)
-        self.status_label.setText("")
-
-        symbols = parse_symbols_from_library(config.get_library().symbols)
-        # Filter out derived symbols (like _0_1)
-        main_symbols = [sym for sym in symbols if not sym["name"].endswith("_0_1")]
-        
-        from ..result_widget import SearchResultWidget
-        from ..search_helpers import filter_symbols, get_duplicate_status
-
-        # 1. Filter Symbols
-        results = filter_symbols(main_symbols, query)
-
-        if not results:
-            self.status_label.setText(tr('No components found.'))
+        if not self._confirm_draft():
+            with QSignalBlocker(self.search_field):
+                self.search_field.setText(self.list_widget.model().query or "")
+            self._on_input_change()
             return
-        
-        # 2. Calculate Duplicates
-        dup_map = get_duplicate_status(results)
-        
-        # 3. Calculate total duplicates for status
-        total_dups = sum(1 for is_dup in dup_map.values() if is_dup)
+        try:
+            snapshot = library_index(config.get_library().symbols)
+        except (OSError, ValueError) as error:
+            self.status_label.setText(str(error))
+            return
+        self.list_widget.setCurrentItem(None)
+        self.list_widget.model().replace(snapshot, query)
+        self.show_result_count()
 
-        for sym in results:
-            mpn = sym.get("mpn") or sym.get("name")
-            lcsc = sym.get("lcsc", "")
-            if not lcsc:
-                 lcsc = sym.get("properties", {}).get("LCSC", "?")
-            
-            is_duplicate = dup_map.get(sym["name"], False)
-            jlc_status = sym.get("properties", {}).get("JLC-Avbl", "Unknown")
-            
-            # format: ! [Status] MPN - [LCSC] - Open JLC Parts
-            item = QListWidgetItem()
-            widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
-            item.setSizeHint(widget.sizeHint())
-            
-            self.list_widget.addItem(item)
-            self.list_widget.setItemWidget(item, widget)
-            item.setData(Qt.UserRole, sym)
-            
-        if total_dups > 0:
-            self.status_label.setText(tr('{p0} component(s) found - {p1} duplicate(s).', p0=len(results), p1=total_dups))
+    def show_result_count(self):
+        model = self.list_widget.model()
+        count = len(model.rows)
+        duplicates = sum(model.duplicates[row["name"]] for row in model.rows)
+        if not count:
+            self.status_label.setText(tr('No components found.'))
+        elif duplicates:
+            self.status_label.setText(tr('{p0} component(s) found - {p1} duplicate(s).', p0=count, p1=duplicates))
         else:
-            self.status_label.setText(tr('{p0} component(s) found.', p0=len(results)))
+            self.status_label.setText(tr('{p0} component(s) found.', p0=count))
 
     def _clear_form(self):
         self._selection_version += 1
+        self._form_saved_values = None
         self.edit_mpn.clear()
         self.edit_ref.clear() # Clear Reference
         self.edit_value.clear()
@@ -948,9 +926,9 @@ class EditTab(QWidget):
                 with config.library_scope(library):
                     if baseline != self._editor_fingerprint(library,old_footprint):
                         raise RuntimeError(tr("Library changed; reload the part before saving."))
-                    if not save_part(sym_name, new_props, transform):
+                    if not save_part(sym_name, new_props, transform, baseline):
                         raise RuntimeError(tr("Failed to save part; previous files were preserved."))
-                    return True
+                    return library_index(library.symbols)
             self._library_operation_active = True
             try:
                 dialog = OperationDialog(tr("Save Changes"),operation,self)
@@ -959,44 +937,30 @@ class EditTab(QWidget):
                     return
             finally:
                 self._library_operation_active = False
-            self._form_footprint = new_props["Footprint"]
-            self._form_base = self._editor_fingerprint()
+            self._reload_selected(sym_name, dialog.result_value)
             self.status_label.setText(tr('Saved successfully.'))
         except Exception as error:
             QMessageBox.critical(self, tr('Error'), tr(str(error)))
             return
-
-        # Update List Item Data to reflect changes immediately
-        # Update UserRole data so subsequent saves/edits are correct without reload
-        sym_data["properties"] = {**sym_data.get("properties", {}), **new_props}
-        sym_data["mpn"] = new_props["MPN"]
-        sym_data["lcsc"] = new_props["LCSC"] # Update LCSC if changed
-        item.setData(Qt.UserRole, sym_data)
-        
-        # Re-create widget to reflect changes (Status Dot, MPN, etc)
-        mpn = new_props["MPN"]
-        lcsc = new_props["LCSC"]
-        jlc_status = new_props["JLC-Avbl"]
-        
-        # Note: We preserve the existing duplicate status as we don't do a full re-scan here.
-        # This is a safe assumption for property edits.
-        # We need to fetch is_duplicate from previous widget or recalculate?
-        # Recalculating requires scanning all list items. 
-        # Shortcut: assume duplicate status didn't change unless we renamed it to something existing.
-        # Let's peek at the current widget
-        current_widget = self.list_widget.itemWidget(item)
-        is_duplicate = False
-        if current_widget and hasattr(current_widget, "is_duplicate"):
-             is_duplicate = current_widget.is_duplicate
-
-        from ..result_widget import SearchResultWidget
-        new_widget = SearchResultWidget(mpn, lcsc, item, self.list_widget, is_duplicate=is_duplicate, jlc_status=jlc_status)
-        self.list_widget.setItemWidget(item, new_widget)
-        item.setSizeHint(new_widget.sizeHint())
-        self.list_widget.setItemWidget(item, new_widget)
-        self._form_saved_values = self.form_values()
         if hasattr(self.window(), "git_controller"):
             self.window().git_controller.local_changed()
+
+    def _reload_selected(self, name, snapshot=None, keep_form=False):
+        snapshot = snapshot or library_index(config.get_library().symbols)
+        model = self.list_widget.model()
+        with QSignalBlocker(self.list_widget.selectionModel()):
+            model.replace(snapshot, model.query or "", model.exact)
+            index = self.list_widget.find_name(name)
+            if not index.isValid():
+                model.replace(snapshot, name, name)
+                with QSignalBlocker(self.search_field):
+                    self.search_field.setText(name)
+                index = self.list_widget.find_name(name)
+            self.list_widget.setCurrentIndex(index)
+        if keep_form and index.isValid():
+            self._form_base = self._editor_fingerprint()
+        else:
+            self._on_select_component(index if index.isValid() else None, None)
 
     def _show_search_editor(self):
         """Open dialog to edit Search terms manually."""
@@ -1040,9 +1004,7 @@ class EditTab(QWidget):
             finally:
                 self._library_operation_active = False
             if dialog.saved:
-                updated = next(r for r in parse_symbols_from_library(library.symbols) if r['name'] == snapshot.name)
-                item.setData(Qt.UserRole, updated)
-                self._form_base = self._editor_fingerprint(library)
+                self._reload_selected(snapshot.name, keep_form=True)
                 self.status_label.setText(tr('Pin modes saved.'))
                 if hasattr(self.window(), 'git_controller'):
                     self.window().git_controller.local_changed()

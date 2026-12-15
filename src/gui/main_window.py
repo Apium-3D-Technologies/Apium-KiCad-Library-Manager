@@ -184,6 +184,9 @@ class ApiumLibraryManager(QMainWindow):
         if library is None:
             return
         # Protect the modal review from periodic Git synchronization as well as UI switches.
+        if not self._confirm_draft():
+            self.git_controller.local_changed(library)
+            return
         self.add_tab._library_operation_active = True
         try:
             try:
@@ -222,22 +225,22 @@ class ApiumLibraryManager(QMainWindow):
                 color: #e0e0e0;
                 font-family: FONT_FAMILY_PLACEHOLDER;
             }
-            QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {
+            QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListView {
                 background-color: #3a3a3a;
                 color: #ffffff;
                 border: 1px solid #555555;
                 border-radius: 4px;
                 padding: 4px;
             }
-            QLineEdit:focus, QTextEdit:focus, QListWidget:focus {
+            QLineEdit:focus, QTextEdit:focus, QListView:focus {
                 border: 1px solid #777777;
             }
-            QListWidget::item:selected {
+            QListView::item:selected {
                 background-color: #555555; /* Light Grey Highlight */
                 color: #ffffff;
                 border: none;
             }
-            QListWidget::item:hover {
+            QListView::item:hover {
                 background-color: #444444; /* Slightly lighter than bg */
             }
             QGroupBox {
@@ -325,7 +328,7 @@ class ApiumLibraryManager(QMainWindow):
                 color: #000000;
                 font-family: FONT_FAMILY_PLACEHOLDER;
             }
-            QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {
+            QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListView {
                 background-color: #ffffff;
                 color: #000000;
                 border: 1px solid #cccccc;
@@ -520,15 +523,14 @@ class ApiumLibraryManager(QMainWindow):
             current_widget.search_components()
 
     def _confirm_draft(self):
-        if not hasattr(self,"git_controller") or not self.git_controller.form_open():
+        if not self.edit_tab.has_draft():
             return True
         result = QMessageBox.question(self,tr('Unsaved changes'),tr('Save or discard your part changes before continuing.'),QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,QMessageBox.Cancel)
         if result == QMessageBox.Cancel:
             return False
         if result == QMessageBox.Save:
             self.edit_tab._save_changes()
-            return not self.git_controller.form_open()
-        self.edit_tab._clear_form()
+            return not self.edit_tab.has_draft()
         self.edit_tab.list_widget.setCurrentItem(None)
         return True
 

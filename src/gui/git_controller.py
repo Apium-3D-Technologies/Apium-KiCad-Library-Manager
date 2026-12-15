@@ -110,9 +110,7 @@ class GitController(QObject):
         self.update_controls()
 
     def form_open(self):
-        # Conservative v1: a loaded editor is protected until cleared.
-        tab = self.window.edit_tab
-        return bool(tab.list_widget.currentItem() and getattr(tab,"_form_saved_values",None) != tab.form_values()) or self.window._busy()
+        return self.window.edit_tab.has_draft() or self.window._busy()
 
     def completed(self,result,error):
         key,library = self.running_key,self.running_library

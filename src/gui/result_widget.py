@@ -4,7 +4,7 @@ from urllib.parse import quote
 from PyQt5.QtCore import (QAbstractListModel, QEasingCurve, QItemSelectionModel, QModelIndex, QPoint,
                           QPropertyAnimation, QRect, QSignalBlocker, QSize, Qt, QTimer, pyqtSignal)
 from PyQt5.QtGui import QColor, QContextMenuEvent, QCursor, QKeySequence
-from PyQt5.QtWidgets import (QApplication, QGraphicsOpacityEffect, QLabel, QListView, QMenu, QWidget, QHBoxLayout, QListWidget, QListWidgetItem,
+from PyQt5.QtWidgets import (QApplication, QGraphicsOpacityEffect, QLabel, QListView, QMenu,
                              QStyle, QStyledItemDelegate, QStyleOptionViewItem)
 
 from ..localization import tr
@@ -135,109 +135,113 @@ class ComponentDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class SearchResultWidget(QWidget):
-    """
-    Custom widget for search results to support clickable LCSC links.
-    Format: ! MPN - [LCSC] - Open JLC Parts
-    """
-    def __init__(self, mpn: str, lcsc: str, item: QListWidgetItem, list_widget: QListWidget, is_duplicate: bool = False, jlc_status: str = "Unknown"):
+class ComponentView(QListView):
+    currentItemChanged = pyqtSignal(object, object)
+
+    def __init__(self, show_name=False):
         super().__init__()
-        self.lcsc = lcsc
-        self.item = item
-        self.list_widget = list_widget
-        
-        # Make background transparent to fix "dark grey" issue
-        self.setAttribute(Qt.WA_TranslucentBackground) 
-        self.setStyleSheet("background-color: transparent;") 
-        
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(5, 2, 5, 2)
-        layout.setSpacing(0)
-        
-        # 0. Duplicate Alert (!)
-        if is_duplicate:
-            self.lbl_alert = QLabel("! ")
-            # Bold Orange, slightly larger font
-            self.lbl_alert.setStyleSheet("color: #FFA500; font-weight: bold; font-size: 14pt; background-color: transparent;")
-            self.lbl_alert.setTextInteractionFlags(Qt.NoTextInteraction)
-            layout.addWidget(self.lbl_alert)
+        self.setModel(ComponentModel(self, show_name))
+        self.setUniformItemSizes(True)
+        self.setItemDelegate(ComponentDelegate(self))
+        self.setMouseTracking(True)
+        self.selectionModel().currentChanged.connect(self._selection)
+        self.before_change = None
+        self.has_draft = None
 
-        # 0b. JLC Status Dot (●)
-        # Colors: Basic=Green, Extended=Orange, Unknown=Gray
-        dot_color = "#808080" # Gray default
-        if jlc_status == "Basic":
-            dot_color = "#00FF00" # Green
-        elif jlc_status == "Extended":
-            dot_color = "#FFA500" # Orange
-            
-        self.lbl_dot = QLabel("● ")
-        self.lbl_dot.setStyleSheet(f"color: {dot_color}; font-size: 12pt; background-color: transparent;")
-        self.lbl_dot.setTextInteractionFlags(Qt.NoTextInteraction)
-        layout.addWidget(self.lbl_dot)
-        
-        # 1. MPN + Opening Bracket
-        self.lbl_pre = QLabel('{p0} - ['.format(p0=mpn))
-        self.lbl_pre.setTextInteractionFlags(Qt.NoTextInteraction)
-        self.lbl_pre.setStyleSheet("background-color: transparent;")
-        layout.addWidget(self.lbl_pre)
-        
-        # 2. LCSC Number (Turquoise, Underlined)
-        self.lbl_lcsc = QLabel(tr(lcsc) if lcsc == "No LCSC" else lcsc)
-        self.lbl_lcsc.setStyleSheet("color: #40E0D0; text-decoration: underline; background-color: transparent;") # Turquoise
-        self.lbl_lcsc.setCursor(QCursor(Qt.PointingHandCursor))
-        self.lbl_lcsc.setTextInteractionFlags(Qt.NoTextInteraction)
-        layout.addWidget(self.lbl_lcsc)
-        
-        # 3. Closing Bracket + Dash
-        self.lbl_mid = QLabel("] - ")
-        self.lbl_mid.setTextInteractionFlags(Qt.NoTextInteraction)
-        self.lbl_mid.setStyleSheet("background-color: transparent;")
-        layout.addWidget(self.lbl_mid)
-        
-        # 4. JLC Link (Clickable)
-        self.lbl_jlc = QLabel(tr('Open JLC Parts'))
-        self.lbl_jlc.setStyleSheet("color: #1E90FF; text-decoration: underline; background-color: transparent;") # Blue, underlined
-        self.lbl_jlc.setCursor(QCursor(Qt.PointingHandCursor)) # Hand cursor
-        self.lbl_jlc.setTextInteractionFlags(Qt.NoTextInteraction)
-        layout.addWidget(self.lbl_jlc)
-        
-        layout.addStretch()
-        
-        # Setup signals
-        self.lbl_lcsc.mousePressEvent = self._on_lcsc_click
-        self.lbl_jlc.mousePressEvent = self._on_jlc_click 
-        
-        # Pass clicks on plain text to selection
-        self.lbl_pre.mousePressEvent = self._on_row_click
-        self.lbl_mid.mousePressEvent = self._on_row_click
-        self.mousePressEvent = self._on_row_click
+    def _selection(self, current, previous):
+        if previous.isValid() and self.has_draft and self.has_draft():
+            # Prompt against the old selection. Save may refresh the entire model.
+            target = current.data(Qt.UserRole)["name"] if current.isValid() else None
+            with QSignalBlocker(self.selectionModel()):
+                self.setCurrentIndex(previous)
+            if not self.before_change():
+                return
+            current = self.find_name(target)
+            with QSignalBlocker(self.selectionModel()):
+                self.setCurrentIndex(current)
+        self.currentItemChanged.emit(current if current.isValid() else None, previous)
 
+    def find_name(self, name):
+        return next((self.model().index(i) for i, part in enumerate(self.model().rows)
+                     if part["name"] == name), QModelIndex())
 
-        
-        if hasattr(self, 'lbl_alert'):
-             self.lbl_alert.mousePressEvent = self._on_row_click
+    def item(self, row):
+        index = self.model().index(row)
+        return index if index.isValid() else None
 
-    def _on_lcsc_click(self, event):
-        """Copy LCSC to clipboard."""
-        if event.button() == Qt.LeftButton:
-            clipboard = QApplication.clipboard()
-            clipboard.setText(self.lcsc)
-            
-            # Show "Copied" tooltip
+    def count(self):
+        return self.model().rowCount()
+
+    def currentItem(self):
+        index = self.currentIndex()
+        return index if index.isValid() else None
+
+    def setCurrentItem(self, item):
+        if item is None:
+            with QSignalBlocker(self.selectionModel()):
+                self.setCurrentIndex(QModelIndex())
+            self.currentItemChanged.emit(None, None)
+        else:
+            self.setCurrentIndex(item)
+
+    def setCurrentRow(self, row):
+        self.setCurrentIndex(self.model().index(row))
+
+    def _action_at(self, point):
+        index = self.indexAt(point)
+        if index.isValid():
+            for rect, _, _, action in self.itemDelegate().layout(index, self.visualRect(index), self.fontMetrics()):
+                if rect.contains(point):
+                    return action
+
+    def mouseMoveEvent(self, event):
+        self.viewport().setCursor(Qt.PointingHandCursor if self._action_at(event.pos()) else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.pos())
+        action = self._action_at(event.pos())
+        super().mousePressEvent(event)
+        # Qt can still select the clicked row after currentChanged was cancelled.
+        if index.isValid() and index != self.currentIndex():
+            self.selectionModel().select(self.currentIndex(), QItemSelectionModel.ClearAndSelect)
+            return
+        if event.button() == Qt.LeftButton and action and index == self.currentIndex():
+            self._activate(action)
+
+    def contextMenuEvent(self, event):
+        index = self.currentIndex()
+        if not index.isValid():
+            return
+        if event.reason() == QContextMenuEvent.Mouse and self.indexAt(event.pos()) != index:
+            return
+        code = index.data(Qt.UserRole)["lcsc"]
+        if not code:
+            return
+        menu = QMenu(self)
+        copy = menu.addAction(f"{tr('Copy')} {code}")
+        menu.addAction(tr("Open JLC Parts"))
+        selected = menu.exec_(event.globalPos())
+        menu.deleteLater()
+        if selected and index == self.currentIndex() and index.data(Qt.UserRole):
+            if index.data(Qt.UserRole)["lcsc"] == code:
+                self._activate("copy" if selected == copy else "open")
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Copy):
+            self._activate("copy")
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self._activate("open")
+        else:
+            super().keyPressEvent(event)
+
+    def _activate(self, action):
+        item = self.currentItem()
+        code = item.data(Qt.UserRole)["lcsc"] if item else None
+        if not code:
+            return
+        if action == "copy":
+            QApplication.clipboard().setText(code)
             self.tooltip = CopiedTooltip(QCursor.pos())
-            
-            # Also select the row
-            self.list_widget.setCurrentItem(self.item)
-
-    def _on_jlc_click(self, event):
-        """Open JLC Parts search in browser."""
-        if event.button() == Qt.LeftButton:
-            import webbrowser
-            url = f"https://jlcpcb.com/parts/componentSearch?searchTxt={self.lcsc}"
-            webbrowser.open(url)
-            self.list_widget.setCurrentItem(self.item)
-
-    def _on_row_click(self, event):
-        """Select the row when clicking anywhere else."""
-        if event.button() == Qt.LeftButton:
-            self.list_widget.setCurrentItem(self.item)
+        elif action == "open":
+            webbrowser.open("https://jlcpcb.com/parts/componentSearch?searchTxt=" + quote(code))

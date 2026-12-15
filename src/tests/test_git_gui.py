@@ -235,10 +235,10 @@ class GitGuiTests(unittest.TestCase):
         footprint = self.library.footprints/"R.kicad_mod"
         footprint.write_text('(footprint "R" (model "old.step"))')
         tab = self.window.edit_tab
-        item = tab.list_widget.item(0)
-        data = item.data(Qt.UserRole)
-        data["properties"]["Footprint"] = "Test:R"
-        item.setData(Qt.UserRole,data)
+        from apium_lib.sexpr import set_properties
+        self.library.symbols.write_text(set_properties(self.library.symbols.read_text(), "R",
+                                                       {"Footprint": "Test:R"}))
+        self.window._refresh_library()
         tab.list_widget.setCurrentRow(0)
         footprint.write_text('(footprint "R" (model "new.step"))')
         with patch("apium_lib.gui.tabs.edit_tab.save_part") as save, patch("apium_lib.gui.tabs.edit_tab.QMessageBox.critical") as error:
