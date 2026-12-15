@@ -1,10 +1,13 @@
 # Apium KiCad Library Manager
-
 Apium KiCad Library Manager is a standalone desktop application for maintaining shared KiCad component libraries. It is designed for small and medium-sized engineering teams that want a consistent parts library across projects and throughout their company.
+
+
+![Apium KiCad Library Manager in use](docs/assets/apium_kicad_library_manager.gif)
+
 
 Import components by their LCSC number, review and correct their data, and share the resulting library through Git. The application supports [JLCPCB Parts](https://jlcpcb.com/parts) and [LCSC](https://www.lcsc.com/) workflows, local custom components, and reusable PCB logos.
 
-![Apium KiCad Library Manager in use](docs/assets/apium_kicad_library_manager.gif)
+---
 
 ### Main benefits
 - **One team, one library** - Consistent parts across every engineer in every project
