@@ -312,8 +312,6 @@ class ApiumLibraryManager(QMainWindow):
                 height: 0px;
             }
             """
-            style = style.replace("FONT_FAMILY_PLACEHOLDER", font_family)
-            app.setStyleSheet(style)
         else:
             # Light Mode (Modern Reset)
             # Determine font based on platform
@@ -386,7 +384,10 @@ class ApiumLibraryManager(QMainWindow):
                 color: #333333;
             }
             """
-            style = style.replace("FONT_FAMILY_PLACEHOLDER", font_family)
+        # Setting the same global stylesheet repolishes every Qt widget,
+        # including hidden dialogs awaiting deferred destruction.
+        style = style.replace("FONT_FAMILY_PLACEHOLDER", font_family)
+        if app.styleSheet() != style:
             app.setStyleSheet(style)
 
     def _set_settings_icon(self):

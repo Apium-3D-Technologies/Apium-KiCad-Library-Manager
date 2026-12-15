@@ -11,7 +11,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from PyQt5.QtCore import QCoreApplication, Qt
+from PyQt5.QtCore import QCoreApplication, QEvent, Qt
 from PyQt5.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel
 from apium_lib import config
 from apium_lib.localization import LANGUAGES, catalog, install_language, tr
@@ -30,6 +30,9 @@ class LocalizationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def tearDown(self):
+        # Flush windows and the replaced translation-specific tab trees while
+        # QApplication is still alive and before resetting its stylesheet.
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
         install_language(self.app, "English")
         config.set_active_library(None)
         self.app.setStyleSheet("")
@@ -86,10 +89,12 @@ class LocalizationTests(unittest.TestCase):
                 for dialog in [settings, ManualImportDialog(), GeometryReferenceDialog("symbol"), ReferenceSelectionDialog({}), UnitKeypadDialog()]:
                     self.assertTrue(dialog.windowTitle())
                     dialog.close()
+                    dialog.deleteLater()
                 self.assertEqual(QCoreApplication.translate("QPlatformTheme", "Cancel"), tr("Cancel"))
                 buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
                 self.assertEqual(buttons.button(QDialogButtonBox.Save).text().replace("&", ""), tr("Save"))
                 window.close()
+                window.deleteLater()
 
     def test_language_change_from_settings_refreshes_main_window(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,6 +115,7 @@ class LocalizationTests(unittest.TestCase):
                     self.assertEqual(window.statusBar().currentMessage(), tr("Open Settings to add a library folder."))
             finally:
                 window.close()
+                window.deleteLater()
 
     def test_translated_combos_preserve_kicad_values(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -133,7 +139,9 @@ class LocalizationTests(unittest.TestCase):
                     self.assertEqual(dialog.mode_mapping.get("1", dialog.original_modes["1"]), mode)
                     self.assertEqual(combo.currentText(), tr(mode))
                 dialog.close()
+                dialog.deleteLater()
                 window.close()
+                window.deleteLater()
 
     def test_runtime_values_are_not_translated_or_reformatted(self):
         install_language(self.app, "Mandarin")
