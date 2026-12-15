@@ -12,6 +12,7 @@ import uuid
 
 from . import config
 from .sexpr import parse, symbol_records, ensure_part_ids
+from .footprint_summary import footprint_summary
 
 _transaction = ContextVar("library_transaction", default=None)
 
@@ -140,10 +141,13 @@ def relocated(library, root):
                    models=root / library.models.relative_to(library.root))
 
 
-def validate_assets(library, baseline=None, model_root=None, logo_source_root=None):
+def validate_assets(library, baseline=None, model_root=None, logo_source_root=None, *, staged_models=()):
     library.validate()
     from .logo_catalog import validate_logos
-    validate_logos(library, baseline, logo_source_root)
+    # Reuse a single read for logo ownership, pin checks and model checks.
+    from functools import cache
+    summary_for = cache(footprint_summary)
+    validate_logos(library, baseline, logo_source_root, summary_for)
     text = library.symbols.read_text(encoding="utf-8")
     root = parse(text)
     if root.kind != "kicad_symbol_lib":
@@ -173,30 +177,34 @@ def validate_assets(library, baseline=None, model_root=None, logo_source_root=No
                     result.update(pin_numbers(child))
                 return result
             pins = pin_numbers(symbols[name])
-            pads = {n.value() for n in parse(path.read_text(encoding="utf-8")).children if n.kind == "pad" and n.value()}
+            pads = summary_for(path).pads
             if pins and not pins.issubset(pads):
                 raise LibraryValidationError("Symbol pins do not match the referenced footprint pads")
     for path in library.footprints.glob("*.kicad_mod"):
-        tree = parse(path.read_text(encoding="utf-8"))
-        if tree.kind not in ("footprint", "module"):
+        summary = summary_for(path)
+        if summary.kind not in ("footprint", "module"):
             raise LibraryValidationError("Invalid footprint")
-        if baseline and baseline.get(path.relative_to(library.root).as_posix()) == file_hash(path):
-            continue
-        for node in tree.children:
-            if node.kind == "model":
-                reference = node.value()
-                prefix = "${" + library.model_variable + "}/"
-                if reference.startswith(prefix):
-                    reference_root = library.root
-                    target = reference_root / reference[len(prefix):]
-                    if not target.exists() and model_root is not None:
-                        reference_root = model_root
-                        target = reference_root / reference[len(prefix):]
-                    if not target.resolve().is_relative_to(reference_root.resolve()) or not target.is_file():
-                        raise LibraryValidationError("Referenced 3D model is missing")
-                    with target.open("rb") as stream:
-                        if stream.read(100).startswith(b"version https://git-lfs.github.com/spec/"):
-                            raise LibraryValidationError("3D model is an unresolved Git LFS pointer")
+        prefix = "${" + library.model_variable + "}/"
+        for reference in summary.models:
+            if not reference.startswith(prefix):
+                continue
+            relative = reference[len(prefix):]
+            reference_root = library.root
+            target = reference_root / relative
+            if not target.exists() and model_root is not None and relative not in staged_models:
+                reference_root = model_root
+                target = reference_root / relative
+            # A pre-existing unresolved link in an untouched footprint must not
+            # block unrelated edits. A newly removed model still fails validation.
+            if (baseline and not target.exists() and relative not in baseline
+                    and baseline.get(path.relative_to(library.root).as_posix()) == summary.digest
+                    and target.resolve().is_relative_to(reference_root.resolve())):
+                continue
+            if not target.resolve().is_relative_to(reference_root.resolve()) or not target.is_file():
+                raise LibraryValidationError("Referenced 3D model is missing")
+            with target.open("rb") as stream:
+                if stream.read(100).startswith(b"version https://git-lfs.github.com/spec/"):
+                    raise LibraryValidationError("3D model is an unresolved Git LFS pointer")
 
 
 class LibraryTransaction:
@@ -362,7 +370,7 @@ class LibraryTransaction:
         if not changed:
             return
         validate_assets(self.staged, self.before, self.library.root if self.lazy_models or not self.include_models else None,
-                        logo_source_root=self.library.root)
+                        logo_source_root=self.library.root, staged_models=self.materialized_models)
         if self.snapshot() != self.before:
             raise LibraryError("Library was changed by another application")
         if self.library.git.enabled:

@@ -10,6 +10,7 @@ from typing import List, Dict, Optional
 from . import config
 from .symbol_parser import PIN_MODES
 from .library_transactions import transactional
+from .footprint_summary import footprint_summary
 
 
 def sanitize_value(value: Optional[str]) -> str:
@@ -644,7 +645,6 @@ def copy_3d_model(source_dir: Path, target_dir: Path, new_name: str) -> bool:
     return True
 
 def delete_footprint_and_model(symbol: dict):
-    from .sexpr import parse
     library = config.get_library()
     reference = symbol.get("properties", {}).get("Footprint", "")
     if not reference.startswith(library.footprint_name + ":"):
@@ -660,11 +660,11 @@ def delete_footprint_and_model(symbol: dict):
         return
     if not path.resolve().is_relative_to(library.footprints.resolve()):
         raise ValueError("Invalid footprint path")
-    models = [n.value() for n in parse(path.read_text(encoding="utf-8")).children if n.kind == "model"]
+    models = footprint_summary(path).models
     path.unlink()
     used = set()
     for footprint in library.footprints.glob("*.kicad_mod"):
-        used.update(n.value() for n in parse(footprint.read_text(encoding="utf-8")).children if n.kind == "model")
+        used.update(footprint_summary(footprint).models)
     prefix = "${" + library.model_variable + "}/"
     for model in models:
         if model not in used and model.startswith(prefix):

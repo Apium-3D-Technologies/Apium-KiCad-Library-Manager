@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import uuid
 
+from .footprint_summary import footprint_summary
 from .logo_geometry import DEFAULT_SIZES, MODES, LogoError, LogoRecipe, digest, load_geometry, normalize_sizes
 
 
@@ -143,7 +144,7 @@ def stored_geometry(library, family):
     return data
 
 
-def validate_logos(library, baseline=None, fallback=None):
+def validate_logos(library, baseline=None, fallback=None, summary_for=footprint_summary):
     load_presets(library)
     if library.logo_assets.exists():
         for directory in library.logo_assets.iterdir():
@@ -175,9 +176,7 @@ def validate_logos(library, baseline=None, fallback=None):
                 raise LogoError("A managed logo footprint is missing.")
     # The marker keeps generated footprints coupled to their recipes during merges.
     for path in library.footprints.glob("Logo_*.kicad_mod"):
-        from .sexpr import parse
-        text = path.read_text(encoding="utf-8")
-        tags = next((node.value() for node in parse(text).children if node.kind == "tags"), "")
+        tags = summary_for(path).tags
         markers = re.findall(r"apium-logo-family:([0-9a-f-]{36})", tags)
         if markers and owners.get(path.name.casefold()) != markers[-1]:
             raise LogoError("A managed logo footprint has no matching variant recipe.")

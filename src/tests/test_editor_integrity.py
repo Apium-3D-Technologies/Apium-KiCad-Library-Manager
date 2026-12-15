@@ -1,0 +1,140 @@
+"""Regressions for version checks, editor state, geometry and import isolation."""
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt5.QtCore import QEvent, QTimer, Qt
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QMessageBox
+from apium_lib import config, library_ops as ops, part_processor as pp
+from apium_lib.gui.main_window import ApiumLibraryManager
+from apium_lib.gui.ai_tasks import live_tasks
+from apium_lib.sexpr import symbol_records
+
+
+class EditorIntegrityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name)
+        env = patch.dict(os.environ, {"APIUM_MANAGER_STATE_ROOT": str(root/"state")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(config.set_active_library, config._selected)
+        self.symbols = root/"Parts.kicad_sym"
+        self.write_parts()
+        (root/"Parts.pretty").mkdir()
+        self.lib = config.LibraryPaths.discover(root)
+        config.set_active_library(self.lib)
+        self.a = self.footprint("A", 2)
+        self.b = self.footprint("B", 9)
+        self.store = config.SettingsStore(root/"settings.json")
+        self.store.save(config.AppSettings(libraries=[self.lib], active_root=str(root)))
+        self.source = root/"source.kicad_sym"
+        self.source.write_text('(kicad_symbol_lib (symbol "Source" (property "Value" "new") '
+                               '(symbol "Source_1_1" (rectangle (start 0 0) (end 1 1)))))')
+        self.new_fp = root/"source.kicad_mod"
+        self.new_fp.write_text('(footprint "source" (layer "B.Cu"))')
+        for action in ("critical", "warning", "information", "question"):
+            dialog = patch.object(QMessageBox, action, return_value=QMessageBox.Cancel)
+            dialog.start()
+            self.addCleanup(dialog.stop)
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.close_failed_operations)
+        self.timer.start(25)
+        self.addCleanup(self.timer.stop)
+
+    def close_failed_operations(self):
+        for d in self.app.topLevelWidgets():
+            if d.isVisible() and getattr(d, "error", None) and hasattr(d, "task") and not d.task.isRunning():
+                d.reject()
+
+    def write_parts(self):
+        self.symbols.write_text(
+            '(kicad_symbol_lib (version 20211014) (generator test)\n'
+            '(symbol "A" (property "MPN" "A") (property "Value" "old") '
+            '(property "Footprint" "Parts:A") (property "Odoo-ID" "42") '
+            '(property "Search" "custom_tag") (property "FT Rotation Offset" "90"))\n'
+            '(symbol "B" (property "MPN" "B") (property "Value" "B") (property "Footprint" "Parts:B")))'
+        )
+
+    def props(self):
+        return symbol_records(self.symbols.read_text())[0]["properties"]
+
+    def footprint(self, name, offset=None):
+        target = self.lib.footprints/(name+".kicad_mod")
+        block = "" if offset is None else f'(model "external.step" (offset (xyz {offset} 0 0)) (rotate (xyz 0 0 0)))'
+        target.write_text(f'(footprint "{name}" {block})')
+        return target
+
+    def editor(self):
+        self.w = ApiumLibraryManager(self.store)
+        self.addCleanup(self.close_window)
+        self.w.git_controller.timer.stop()
+        self.w.tabs.setCurrentWidget(self.w.edit_tab)
+        return self.w.edit_tab
+
+    def close_window(self):
+        with patch.object(self.w, "_confirm_draft", return_value=True):
+            self.w.close()
+        self.w.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_staged_deletion_does_not_fall_back_to_original_model(self):
+        from apium_lib.library_transactions import LibraryTransaction, LibraryValidationError
+        self.lib.models.mkdir()
+        target = self.lib.models / "A.step"
+        target.write_bytes(b"test")
+        self.a.write_text('(footprint "A" (model "' + self.lib.model_reference("A.step") + '"))')
+        with self.assertRaises(LibraryValidationError):
+            with LibraryTransaction(self.lib, "fix: Check removal", lazy_models=True) as transaction:
+                staged = transaction.staged.models / target.name
+                transaction.materialize_model(staged)
+                staged.unlink()
+        self.assertEqual(target.read_bytes(), b"test")
+
+    def test_cache_reuses_content_and_rechecks_modified_geometry(self):
+        from apium_lib import footprint_summary as cache
+        from apium_lib.library_transactions import validate_assets, LibraryValidationError
+        from apium_lib.sexpr import parse
+        self.a.write_text('(footprint "CacheTest" (pad "1" smd rect))')
+        with patch.object(cache, "parse", wraps=parse) as parser:
+            validate_assets(self.lib)
+            first = parser.call_count
+            validate_assets(self.lib)
+            self.assertEqual(parser.call_count, first)
+            self.a.write_text('(footprint "CacheTest" (pad "2" smd rect))')
+            validate_assets(self.lib)
+            self.assertEqual(parser.call_count, first + 1)
+        self.a.write_text('(footprint "A" (model "' + self.lib.model_reference("A.step") + '"))')
+        self.lib.models.mkdir()
+        target = self.lib.models / "A.step"
+        target.write_bytes(b"test")
+        validate_assets(self.lib)
+        target.unlink()
+        with self.assertRaises(LibraryValidationError):
+            validate_assets(self.lib)
+
+    def test_logo_summary_skips_only_complete_generated_triangles(self):
+        from apium_lib.footprint_summary import footprint_summary
+        triangle = ('  (fp_poly (pts (xy 0 0) (xy -0.5 0) (xy 1 1)) (stroke (width 0) (type solid)) '
+                    '(fill solid) (layer "F.SilkS") (uuid "3af9d33c-1d3f-4efb-9ffb-f12f22fa57dd"))')
+        text = '(footprint "Logo" (tags "apium-logo-family:test")\n' + triangle + '\n (pad "1" smd rect))'
+        self.a.write_text(text)
+        summary = footprint_summary(self.a)
+        self.assertEqual(summary.pads, {"1"})
+        self.assertEqual(summary.tags, "apium-logo-family:test")
+        self.a.write_text(text.replace(triangle, triangle[:-1]))
+        with self.assertRaises(ValueError):
+            footprint_summary(self.a)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
