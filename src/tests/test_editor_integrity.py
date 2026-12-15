@@ -193,5 +193,16 @@ class EditorIntegrityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             footprint_summary(self.a)
 
+    def test_add_disables_parallel_imports(self):
+        self.editor()
+        tab = self.w.add_tab
+        tab._on_search_complete("C1234", {"mpn": "X"}, {})
+        with patch("apium_lib.gui.tabs.add_tab.AddPartWorker") as worker:
+            tab.add_btn.click()
+            tab.add_edit_btn.click()
+            self.assertEqual(worker.call_count, 1)
+            self.assertFalse(tab.manual_import_btn.isEnabled())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

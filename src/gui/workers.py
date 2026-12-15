@@ -8,6 +8,7 @@ from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from .. import config
+from ..search import library_index
 from ..lcsc_api import fetch_part_info
 from ..footprint_validator import validate_footprint
 from ..part_processor import process_part
@@ -22,7 +23,27 @@ class SignalLogHandler(logging.Handler):
         msg = self.format(record)
         self.signal.emit(msg)
 
-class SearchWorker(QThread):
+class LibraryWorker(QThread):
+    """Retain the worker until Qt finishes, even if a result starts a new job."""
+    _running = set()
+
+    def start(self):
+        self._running.add(self)
+        # Subclasses expose a result signal called finished with arguments.
+        QThread.finished.__get__(self).connect(self._release)
+        super().start()
+
+    def _release(self):
+        self._running.discard(self)
+
+    def warm_index(self):
+        try:
+            library_index(self.library.symbols)
+        except (OSError, ValueError):
+            logging.warning("Could not preload the updated symbol library", exc_info=True)
+
+
+class SearchWorker(LibraryWorker):
     """Worker thread for searching parts."""
 
     finished = pyqtSignal(str, dict, dict)
@@ -60,7 +81,7 @@ class SearchWorker(QThread):
             self.error.emit(str(e))
 
 
-class AddPartWorker(QThread):
+class AddPartWorker(LibraryWorker):
     finished = pyqtSignal(bool, str)
     log_message = pyqtSignal(str)
 
@@ -95,9 +116,8 @@ class AddPartWorker(QThread):
                 jlc_status=self.jlc_status,
                 part_info=self.part_info
             )
-            self.finished.emit(success, message)
         except Exception as e:
-            self.finished.emit(False, str(e))
+            success, message = False, str(e)
         finally:
             logging.getLogger().removeHandler(handler)
             # Cleanup temp directory
@@ -106,8 +126,11 @@ class AddPartWorker(QThread):
                     shutil.rmtree(self.temp_dir)
             except Exception as e:
                 logging.warning('Failed to cleanup temp dir: {p0}'.format(p0=e))
+        if success:
+            self.warm_index()
+        self.finished.emit(success, message)
 
-class ManualImportWorker(QThread):
+class ManualImportWorker(LibraryWorker):
     finished = pyqtSignal(bool, str)
 
     def __init__(self, data):
@@ -124,16 +147,18 @@ class ManualImportWorker(QThread):
             part_id = re.sub(r"[^\w\-]", "_", data["metadata"]["MPN"])
             success = import_manual_part(Path(data["symbol"]), Path(data["footprint"]),
                 Path(data["model"]) if data["model"] else None, part_id, data["metadata"])
-            self.finished.emit(bool(success), part_id)
+            if success:
+                self.warm_index()
+            self.finished.emit(bool(success), part_id if success else tr("Check the source files and choose an unused part ID."))
         except Exception as error:
             self.finished.emit(False, str(error))
 
 
-class UpdateGeometryWorker(QThread):
+class UpdateGeometryWorker(LibraryWorker):
     finished = pyqtSignal(bool, str)
     log_message = pyqtSignal(str)
 
-    def __init__(self, target_id: str, target_lcsc: str, ref_lcsc: str, update_type: str, current_properties: dict = None, local_file: str = None):
+    def __init__(self, target_id: str, target_lcsc: str, ref_lcsc: str, update_type: str, current_properties: dict = None, local_file: str = None, expected_editor=None):
         """
         update_type: 'symbol', 'footprint', or 'model'
         """
@@ -144,6 +169,7 @@ class UpdateGeometryWorker(QThread):
         self.ref_lcsc = ref_lcsc
         self.update_type = update_type
         self.current_properties = current_properties
+        self.expected_editor = expected_editor
         self.local_file = Path(local_file) if local_file else None
         self.temp_dir = Path(tempfile.mkdtemp(prefix="apium_update_"))
 
@@ -163,6 +189,7 @@ class UpdateGeometryWorker(QThread):
                     source_file=self.local_file,
                     update_type=self.update_type,
                     current_properties=self.current_properties,
+                    expected_editor=self.expected_editor,
                 )
             else:
                 # Resolve a remote reference LCSC if it was entered as a keyword.
@@ -185,10 +212,10 @@ class UpdateGeometryWorker(QThread):
                     update_type=self.update_type,
                     temp_dir=self.temp_dir,
                     current_properties=self.current_properties,
+                    expected_editor=self.expected_editor,
                 )
-            self.finished.emit(success, message)
         except Exception as e:
-            self.finished.emit(False, str(e))
+            success, message = False, str(e)
         finally:
             logging.getLogger().removeHandler(handler)
             try:
@@ -196,4 +223,7 @@ class UpdateGeometryWorker(QThread):
                     shutil.rmtree(self.temp_dir)
             except Exception as e:
                 logging.warning('Failed to cleanup temp dir: {p0}'.format(p0=e))
+        if success:
+            self.warm_index()
+        self.finished.emit(success, message)
 

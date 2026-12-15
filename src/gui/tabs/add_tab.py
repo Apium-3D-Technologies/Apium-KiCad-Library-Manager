@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
 )
 
 from ... import config
-from ...library_ops import parse_symbols_from_library
+from ...search import library_index
 from ..utils import ClickableLabel
 from ..dialogs import ReferenceSelectionDialog, UnitKeypadDialog
 from ..workers import SearchWorker, AddPartWorker, ManualImportWorker
@@ -33,6 +33,7 @@ class AddTab(QWidget):
         self.part_info: Optional[dict] = None
         self.active_field: Optional[str] = None
         self.worker = None
+        self._running = False
         self._edit_requested = False
         
         # Reference sources state
@@ -331,6 +332,8 @@ class AddTab(QWidget):
         return None
 
     def _on_search(self):
+        if self._running:
+            return
         input_value = self._get_search_input()
         if not input_value:
             return
@@ -339,7 +342,7 @@ class AddTab(QWidget):
         
         # Check for duplicates before fetching
         try:
-            symbols = parse_symbols_from_library(config.get_library().symbols)
+            symbols = library_index(config.get_library().symbols).rows
             existing_lcsc = {s.get("lcsc") for s in symbols if s.get("lcsc")}
             existing_mpn = {s.get("mpn") for s in symbols if s.get("mpn")}
             
@@ -550,13 +553,17 @@ class AddTab(QWidget):
     # ... (other methods unchanged)
 
     def _on_add(self, edit: bool = False):
-        if not self.current_lcsc:
+        if self._running or not self.current_lcsc:
             return
-            
+
         self._edit_requested = edit
         
         # Check for duplicates
-        symbols = parse_symbols_from_library(config.get_library().symbols)
+        try:
+            symbols = library_index(config.get_library().symbols).rows
+        except (ValueError, OSError) as error:
+            self._set_status(str(error), "error")
+            return
         existing_lcsc = {s.get("lcsc") for s in symbols if s.get("lcsc")}
         existing_mpn = {s.get("mpn") for s in symbols if s.get("mpn")}
         
@@ -691,13 +698,18 @@ class AddTab(QWidget):
 
     def _update_button_states(self):
         """Enable/disable buttons based on input state."""
-        has_lcsc = bool(self.current_lcsc)
+        has_lcsc = bool(self.current_lcsc) and not self._running
         self.add_btn.setEnabled(has_lcsc)
         self.add_edit_btn.setEnabled(has_lcsc)
         
     def _set_controls_enabled(self, enabled: bool):
+        self._running = not enabled
+        self.manual_import_btn.setEnabled(enabled)
+        self._update_button_states()
         self.jlcpcb_entry.setEnabled(enabled)
         self.jlcpcb_clear_btn.setEnabled(enabled)
+        self.link_clear_btn.setEnabled(enabled)
+        self.ref_entry.setEnabled(enabled and bool(self.current_lcsc))
         self.search_btn.setEnabled(enabled)
         
         if not enabled:
@@ -714,14 +726,16 @@ class AddTab(QWidget):
             self.value_entry.setEnabled(has_part)
             self.value_clear_btn.setEnabled(has_part)
             self.add_unit_btn.setEnabled(has_part)
-            self.mfr_entry.setEnabled(has_part)
-            self.mfr_clear_btn.setEnabled(has_part)
-            self.link_entry.setEnabled(has_part)
+            self.mfr_entry.setEnabled(True)
+            self.mfr_clear_btn.setEnabled(True)
+            self.link_entry.setEnabled(True)
             self.ref_group.setEnabled(has_part)
 
 
 
     def _show_manual_import_dialog(self):
+        if self._running:
+            return
         from ..dialogs import ManualImportDialog
         
         dlg = ManualImportDialog(self)
