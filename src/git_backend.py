@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -50,7 +51,7 @@ class GitBackend:
     def __init__(self, executable="git"):
         self.executable = executable
 
-    def run(self, root, *args, check=True, network=False, interactive=False, env=None, timeout=None):
+    def run(self, root, *args, check=True, network=False, interactive=False, env=None, timeout=None, stdin=None):
         environment = os.environ.copy()
         environment.update({"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GIT_SEQUENCE_EDITOR": "true"})
         if network:
@@ -61,7 +62,7 @@ class GitBackend:
             environment.update(env)
         command = [self.executable, "-C", str(root), *map(str, args)]
         try:
-            with subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=environment,
+            with subprocess.Popen(command,stdin=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=environment,
                                   start_new_session=os.name != "nt",
                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as process:
                 deadline = time.monotonic() + (timeout or (120 if network else 30))
@@ -136,3 +137,50 @@ class GitBackend:
     def blob(self, root, revision, path):
         result = self.run(root, "show", f"{revision}:{path}", check=False)
         return result.stdout if result.code == 0 else None
+
+    def read_trees(self, root, *revisions):
+        """Read each unique blob once, preserving binary data and missing paths."""
+        trees, sizes = [], {}
+        for revision in revisions:
+            tree = {}
+            listing = self.run(root, "ls-tree", "-rlz", revision).stdout
+            for entry in listing.split(b"\0"):
+                if not entry:
+                    continue
+                metadata, path = entry.split(b"\t", 1)
+                _, kind, oid, size = metadata.split()
+                if kind == b"blob":
+                    tree[path.decode("utf-8")] = oid
+                    sizes[oid] = int(size)
+            trees.append(tree)
+
+        # Keep the temporary output buffer bounded even for large model collections.
+        blobs, batch, total = {}, [], 0
+        for oid, size in sizes.items():
+            if batch and total + size > 16 * 1024 * 1024:
+                blobs.update(self._read_batch(root, batch))
+                batch, total = [], 0
+            batch.append((oid, size))
+            total += size
+        if batch:
+            blobs.update(self._read_batch(root, batch))
+        return [{name: blobs[oid] for name, oid in tree.items()} for tree in trees]
+
+    def _read_batch(self, root, batch):
+        # Only object IDs cross the line-oriented protocol. A file also avoids
+        # blocking a Windows pipe writer while Git is filling the output pipe.
+        with tempfile.TemporaryFile() as requests:
+            requests.writelines(oid + b"\n" for oid, _ in batch)
+            requests.seek(0)
+            data = self.run(root, "cat-file", "--batch", stdin=requests).stdout
+        pos = 0
+        for oid, size in batch:
+            header = oid + b" blob " + str(size).encode("ascii") + b"\n"
+            start = pos + len(header)
+            end = start + size
+            if not data.startswith(header, pos) or data[end:end+1] != b"\n":
+                raise GitError("git", "Git operation failed; see details", "Invalid Git object batch")
+            yield oid, data[start:end]
+            pos = end + 1
+        if pos != len(data):
+            raise GitError("git", "Git operation failed; see details", "Unexpected trailing Git object data")

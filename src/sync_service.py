@@ -105,10 +105,11 @@ class SyncCoordinator:
             for commit in local_commits:
                 parent = self.backend.run(root, "rev-parse", commit + "^").text
                 target = self.backend.head(candidate)
-                files = sorted(set(self.backend.tracked(root,parent)) | set(self.backend.tracked(root,commit)) | set(self.backend.tracked(root,target)))
+                # Geometry and logo decisions need the complete related assets.
+                trees = self.backend.read_trees(root, parent, commit, target)
+                files = sorted(set().union(*trees))
                 local_author = self.backend.run(root, "show", "-s", "--format=%an", commit).text
                 conflicts, updates = [], {}
-                trees = [{name:data for name in files if (data := self.backend.blob(root,revision,name)) is not None} for revision in (parent,commit,target)]
                 symbol_path = self.library.symbols.relative_to(root).as_posix()
                 authors = (local_author,self._authors(base,remote,symbol_path))
                 forced,geometry,group_conflicts = coupled_geometry_conflicts(trees,symbol_path,authors,decisions)

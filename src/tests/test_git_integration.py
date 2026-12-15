@@ -513,6 +513,22 @@ class GitIntegrationTests(unittest.TestCase):
             with self.assertRaises(GitError) as error: service.check_lfs()
         self.assertEqual(error.exception.kind,"missing_lfs")
 
+    def test_batch_reads_binary_and_missing_files_across_revisions(self):
+        library = self.configure()
+        before = self.backend.head(library.root)
+        name = "binary file.dat"
+        content = b"\x00\xff\nblob 42\n\x00"
+        (library.root / name).write_bytes(content)
+        self.backend.run(library.root, "add", "--", name)
+        tree = self.backend.run(library.root, "write-tree").text
+        with patch.object(self.backend, "run", wraps=self.backend.run) as calls:
+            old, new, again = self.backend.read_trees(library.root, before, tree, tree)
+        self.assertNotIn(name, old)
+        self.assertEqual(new[name], content)
+        self.assertEqual(new, {**old, name: content})
+        self.assertIs(new[name], again[name])
+        self.assertEqual(sum(call.args[1] == "cat-file" for call in calls.call_args_list), 1)
+
     def test_real_process_crash_before_and_after_commit(self):
         configured = self.configure()
         data = self.base/"library.json"
