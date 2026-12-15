@@ -1,8 +1,14 @@
-from apium_lib.localization import tr
+import webbrowser
+from urllib.parse import quote
 
-from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLabel, QApplication, QListWidgetItem, QListWidget, QGraphicsOpacityEffect
-from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QPoint
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import (QAbstractListModel, QEasingCurve, QItemSelectionModel, QModelIndex, QPoint,
+                          QPropertyAnimation, QRect, QSignalBlocker, QSize, Qt, QTimer, pyqtSignal)
+from PyQt5.QtGui import QColor, QContextMenuEvent, QCursor, QKeySequence
+from PyQt5.QtWidgets import (QApplication, QGraphicsOpacityEffect, QLabel, QListView, QMenu, QWidget, QHBoxLayout, QListWidget, QListWidgetItem,
+                             QStyle, QStyledItemDelegate, QStyleOptionViewItem)
+
+from ..localization import tr
+
 
 class CopiedTooltip(QLabel):
     """ ephemeral 'Copied!' tooltip that fades out. """
@@ -37,6 +43,97 @@ class CopiedTooltip(QLabel):
         
         QTimer.singleShot(500, self.anim.start) # Wait 500ms then fade
         self.show()
+
+
+class ComponentModel(QAbstractListModel):
+    """A filtered view onto one immutable, versioned library index."""
+
+    def __init__(self, parent, show_name):
+        super().__init__(parent)
+        self.show_name = show_name
+        self.snapshot = None
+        self.rows = ()
+        self.duplicates = {}
+        self.query = None
+        self.exact = None
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def labels(self, row):
+        part = self.rows[row]
+        name = part["name"] if self.show_name else part["mpn"] or part["name"]
+        return name, part["lcsc"], part["properties"].get("JLC-Avbl", "Unknown")
+
+    def data(self, index, role):
+        if not index.isValid() or index.row() >= len(self.rows):
+            return None
+        row = index.row()
+        part = self.rows[row]
+        if role == Qt.UserRole:
+            return {**part, "properties": dict(part["properties"])}
+        if role in (Qt.DisplayRole, Qt.AccessibleTextRole, Qt.ToolTipRole):
+            name, code, status = self.labels(row)
+            return f"{name}  [{code}]  {tr(status)}"
+        return None
+
+    def replace(self, snapshot, query="", exact=None):
+        self.beginResetModel()
+        self.snapshot, self.query, self.exact = snapshot, query, exact
+        if snapshot is None:
+            self.rows, self.duplicates = (), {}
+        else:
+            self.duplicates = snapshot.duplicates
+            if exact is None:
+                self.rows = snapshot.search(query)
+            else:
+                self.rows = tuple(row for row in snapshot.rows if row["name"] == exact)
+        self.endResetModel()
+
+
+class ComponentDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        return QSize(100, max(28, option.fontMetrics.height() + 8))
+
+    @staticmethod
+    def layout(index, rect, metrics):
+        model = index.model()
+        row = index.row()
+        name, code, status = model.labels(row)
+        duplicate = model.duplicates[model.rows[row]["name"]]
+        dot = {"Basic": "#36b84b", "Extended": "#ff9900"}.get(status, "#888888")
+        copy = code or tr("No LCSC")
+        link = tr("Open JLC Parts") if code else ""
+        left = ("! " if duplicate else "") + "● "
+        fixed = metrics.horizontalAdvance(left + " - [" + copy + "]   " + link) + 18
+        name = metrics.elidedText(name, Qt.ElideRight, max(35, rect.width() - fixed))
+        x = rect.x() + 5
+        for label, color, action in (
+            ("! " if duplicate else "", "#ffa500", None), ("● ", dot, None),
+            (name + " - [", None, None), (copy, "#139eaa", "copy" if code else None),
+            ("]   ", None, None), (link, "#1e90ff", "open"),
+        ):
+            width = metrics.horizontalAdvance(label)
+            yield QRect(x, rect.y(), width, rect.height()), label, color, action
+            x += width
+
+    def paint(self, painter, option, index):
+        painter.save()
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        painter.setClipRect(opt.rect)
+        selected = bool(opt.state & QStyle.State_Selected)
+        text = opt.palette.highlightedText() if selected else opt.palette.text()
+        for rect, label, color, action in self.layout(index, opt.rect, opt.fontMetrics):
+            font = opt.font
+            font.setUnderline(bool(action))
+            painter.setFont(font)
+            painter.setPen(QColor(color) if color and (not selected or not action) else text.color())
+            painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, label)
+        painter.restore()
+
 
 class SearchResultWidget(QWidget):
     """
